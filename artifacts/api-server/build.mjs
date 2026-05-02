@@ -100,6 +100,9 @@ async function buildAll() {
       "puppeteer",
       "puppeteer-core",
       "electron",
+      "@shopify/cli",
+      "@shopify/theme",
+      "@shopify/cli-kit",
     ],
     sourcemap: "linked",
     plugins: [
