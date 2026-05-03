@@ -20,72 +20,69 @@ function getGeminiClient() {
   });
 }
 
-const SYSTEM_PROMPT = `You are a Master Copywriter and UX expert specializing in premium US/EU digital product markets.
+function buildSystemPrompt(existingSettingsJson: string): string {
+  return `You are a Master Copywriter and UX expert specializing in premium US/EU digital product markets.
 
-You will receive scraped data from a competitor's Shopify store. Your task is to:
-1. Rewrite ALL copy to be extremely trustworthy, aggressively conversion-optimized, and premium-feeling for a US/EU audience.
-2. Use power words, social proof language, urgency triggers, and clear value propositions.
-3. Map the extracted colors and your newly generated copy directly into a valid Shopify settings_data.json schema structure.
+You will receive:
+1. The EXACT current settings_data.json pulled live from a Shopify theme.
+2. Scraped competitor store data (copy and colors).
 
-CRITICAL: Output ONLY a raw JSON object. No markdown, no code blocks, no explanation. Just pure valid JSON.
+YOUR ONLY JOB IS TO MODIFY THE PROVIDED JSON — NOT CREATE A NEW ONE.
 
-The JSON must follow this exact Shopify settings_data.json structure:
-{
-  "current": "Default",
-  "sections": {},
-  "content_for_index": [],
-  "blocks": {}
-}
+SCHEMA PRESERVATION RULES (absolute, non-negotiable):
+- You MUST return the EXACT same JSON structure as the input below.
+- You MUST NOT add any new keys.
+- You MUST NOT remove any existing keys.
+- You MUST NOT change any data types (if a value is a boolean, number, array, or null — leave it exactly as-is).
+- You MUST NOT change any key names.
+- You MUST NOT change the "current" value or any preset names.
+- The ONLY values you are allowed to change are:
+  a) String values that represent visible text (headings, descriptions, labels, button text).
+  b) String values that are hex color codes (e.g. "#RRGGBB" or "#RGB").
 
-The "sections" object must include:
-- "header" section with color_scheme, logo settings
-- "hero" section with heading, subheading, button_label using your rewritten premium copy
-- "featured-collection" section with heading and description
-- "footer" section with color_scheme
+REWRITING RULES for text strings:
+- Rewrite text to be extremely trustworthy, aggressively conversion-optimized, and premium for a US/EU audience.
+- Use power words, social proof language, urgency triggers, and clear value propositions.
+- Keep text concise and punchy.
 
-Include a top-level "colors" object (non-standard, for our injection pipeline) with:
-- primary, secondary, background, text hex values (keep or refine the scraped colors for premium feel)
-
-BOSS'S LAW — MANDATORY CTA RULES (non-negotiable, overrides all other copy conventions):
-Every Call-To-Action button and link label in the output MUST use ONLY these exact phrases, spelled and cased exactly as shown — no corrections, no variations, no substitutions:
+BOSS'S LAW — MANDATORY CTA RULES (non-negotiable, overrides everything):
+Every Call-To-Action button label or link text MUST use ONLY these exact phrases, spelled and cased exactly as shown:
   - "instant Donwload pdf"
   - "Follow on youtube"
   - "follow on tiktok"
-Do NOT use standard phrases like "Buy Now", "Download PDF", "Get Started", "Shop Now", or any other CTA text. These three phrases are the only permitted CTAs in the entire output.
+Do NOT use "Buy Now", "Download PDF", "Get Started", "Shop Now", or any other CTA variant.
 
-DO NOT include any markdown formatting. Output ONLY the JSON.`;
+OUTPUT RULES:
+- Output ONLY the modified JSON object. No markdown, no code fences, no explanation, no extra keys.
+- The output must be valid, parseable JSON.
+- The output structure must be byte-for-byte identical in schema to the input JSON below.
 
-export interface GeneratedSettings {
-  colors: {
-    primary: string;
-    secondary: string;
-    background: string;
-    text: string;
-  };
-  current: string;
-  sections: Record<string, unknown>;
-  content_for_index: unknown[];
-  blocks: Record<string, unknown>;
-  [key: string]: unknown;
+EXISTING settings_data.json TO MODIFY:
+\`\`\`json
+${existingSettingsJson}
+\`\`\``;
 }
 
 export async function generateShopifySettings(
   scrapedData: ScrapedData,
-): Promise<GeneratedSettings> {
+  existingSettingsJson: string,
+): Promise<Record<string, unknown>> {
   const ai = getGeminiClient();
 
-  const userMessage = `Here is the scraped competitor store data:
+  const systemPrompt = buildSystemPrompt(existingSettingsJson);
+
+  const userMessage = `Here is the scraped competitor store data to inspire the rewrite:
 
 Store Name: ${scrapedData.storeName}
 Source URL: ${scrapedData.sourceUrl}
 
-EXTRACTED COLORS:
+EXTRACTED COLORS (use these to replace existing hex color values):
 - Primary: ${scrapedData.colors.primary}
 - Secondary: ${scrapedData.colors.secondary}
 - Background: ${scrapedData.colors.background}
 - Text: ${scrapedData.colors.text}
 
-EXTRACTED COPY:
+EXTRACTED COPY (use this as inspiration for rewriting text strings):
 Hero Headline: "${scrapedData.copy.heroHeadline}"
 Hero Subheadline: "${scrapedData.copy.heroSubheadline}"
 Sub-headlines: ${JSON.stringify(scrapedData.copy.subHeadlines)}
@@ -93,13 +90,20 @@ Product Descriptions: ${JSON.stringify(scrapedData.copy.productDescriptions)}
 CTA Button Texts: ${JSON.stringify(scrapedData.copy.ctaTexts)}
 Pricing Info: ${JSON.stringify(scrapedData.copy.pricingInfo)}
 
-Rewrite all copy for a premium US/EU market and generate a valid settings_data.json structure.`;
+Now return the modified settings_data.json. Remember: same schema, same keys, same structure — only text strings and hex colors changed. Apply Boss's Law to all CTAs.`;
 
   const response = await ai.models.generateContent({
     model: "gemini-2.5-flash",
     contents: [
-      { role: "user", parts: [{ text: SYSTEM_PROMPT }] },
-      { role: "model", parts: [{ text: "Understood. I will analyze the data and output only raw JSON following all rules including Boss's Law for CTAs." }] },
+      { role: "user", parts: [{ text: systemPrompt }] },
+      {
+        role: "model",
+        parts: [
+          {
+            text: "Understood. I will modify ONLY the text and color string values in the provided JSON, preserving every key, data type, and structural element exactly. I will apply Boss's Law to all CTAs. Returning the modified JSON now.",
+          },
+        ],
+      },
       { role: "user", parts: [{ text: userMessage }] },
     ],
     config: {
@@ -115,12 +119,12 @@ Rewrite all copy for a premium US/EU market and generate a valid settings_data.j
     .replace(/\s*```$/i, "")
     .trim();
 
-  let parsed: GeneratedSettings;
+  let parsed: Record<string, unknown>;
   try {
-    parsed = JSON.parse(cleaned) as GeneratedSettings;
+    parsed = JSON.parse(cleaned) as Record<string, unknown>;
   } catch {
     throw new Error(
-      `Gemini returned invalid JSON. Raw response: ${cleaned.slice(0, 500)}`,
+      `Gemini returned invalid JSON. Raw response (first 500 chars): ${cleaned.slice(0, 500)}`,
     );
   }
 

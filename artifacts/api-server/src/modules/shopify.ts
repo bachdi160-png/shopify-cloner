@@ -1,60 +1,47 @@
 import { spawn } from "child_process";
-import { mkdir, writeFile, rm } from "fs/promises";
+import { mkdir, writeFile, readFile, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
 import { randomBytes } from "crypto";
-import type { GeneratedSettings } from "./ai.js";
 
-export interface ShopifyPushOptions {
-  storeUrl: string;
+export interface PullResult {
+  settingsJson: string;
+  settings: Record<string, unknown>;
   themeId: string;
-  settings: GeneratedSettings;
+  storeUrl: string;
 }
 
-export interface ShopifyPushResult {
+export interface PushResult {
   success: boolean;
   output: string;
   themeId: string;
   storeUrl: string;
 }
 
-export async function pushSettingsToShopify(
-  options: ShopifyPushOptions,
-): Promise<ShopifyPushResult> {
-  const { storeUrl, themeId, settings } = options;
+function storeHost(storeUrl: string): string {
+  return storeUrl.replace(/^https?:\/\//, "").replace(/\/$/, "");
+}
 
-  const storeHost = storeUrl.replace(/^https?:\/\//, "").replace(/\/$/, "");
-
-  const { colors: _colors, ...themeSettings } = settings;
-
-  const settingsData = {
-    ...themeSettings,
-    current: themeSettings["current"] ?? "Default",
-    sections: themeSettings["sections"] ?? {},
-    content_for_index: themeSettings["content_for_index"] ?? [],
-    blocks: themeSettings["blocks"] ?? {},
-  };
-
+export async function pullSettingsFromShopify(
+  storeUrl: string,
+  themeId: string,
+): Promise<PullResult> {
+  const host = storeHost(storeUrl);
   const tmpId = randomBytes(8).toString("hex");
-  const tmpThemeDir = join(tmpdir(), `shopify-inject-${tmpId}`);
+  const tmpThemeDir = join(tmpdir(), `shopify-pull-${tmpId}`);
   const configDir = join(tmpThemeDir, "config");
 
   try {
     await mkdir(configDir, { recursive: true });
-    await writeFile(
-      join(configDir, "settings_data.json"),
-      JSON.stringify(settingsData, null, 2),
-      "utf-8",
-    );
 
     const output = await runCommand(
       "npx",
       [
         "shopify",
         "theme",
-        "push",
+        "pull",
         "--store",
-        storeHost,
+        host,
         "--theme",
         themeId,
         "--only",
@@ -66,12 +53,69 @@ export async function pushSettingsToShopify(
       { cwd: tmpThemeDir },
     );
 
-    return {
-      success: true,
-      output,
-      themeId,
-      storeUrl: storeHost,
-    };
+    const settingsPath = join(configDir, "settings_data.json");
+    let settingsJson: string;
+    try {
+      settingsJson = await readFile(settingsPath, "utf-8");
+    } catch {
+      throw new Error(
+        `shopify theme pull completed but settings_data.json was not written.\nCLI output: ${output}`,
+      );
+    }
+
+    let settings: Record<string, unknown>;
+    try {
+      settings = JSON.parse(settingsJson) as Record<string, unknown>;
+    } catch {
+      throw new Error(
+        `Pulled settings_data.json is not valid JSON: ${settingsJson.slice(0, 200)}`,
+      );
+    }
+
+    return { settingsJson, settings, themeId, storeUrl: host };
+  } finally {
+    await rm(tmpThemeDir, { recursive: true, force: true });
+  }
+}
+
+export async function pushSettingsToShopify(
+  storeUrl: string,
+  themeId: string,
+  settings: Record<string, unknown>,
+): Promise<PushResult> {
+  const host = storeHost(storeUrl);
+  const tmpId = randomBytes(8).toString("hex");
+  const tmpThemeDir = join(tmpdir(), `shopify-push-${tmpId}`);
+  const configDir = join(tmpThemeDir, "config");
+
+  try {
+    await mkdir(configDir, { recursive: true });
+    await writeFile(
+      join(configDir, "settings_data.json"),
+      JSON.stringify(settings, null, 2),
+      "utf-8",
+    );
+
+    const output = await runCommand(
+      "npx",
+      [
+        "shopify",
+        "theme",
+        "push",
+        "--store",
+        host,
+        "--theme",
+        themeId,
+        "--only",
+        "config/settings_data.json",
+        "--path",
+        tmpThemeDir,
+        "--no-color",
+      ],
+      { cwd: tmpThemeDir },
+    );
+
+    return { success: true, output, themeId, storeUrl: host };
   } finally {
     await rm(tmpThemeDir, { recursive: true, force: true });
   }
@@ -109,7 +153,7 @@ function runCommand(
       } else {
         reject(
           new Error(
-            `shopify theme push exited with code ${code}.\n${stderr || stdout}`,
+            `shopify CLI exited with code ${code}.\n${stderr || stdout}`,
           ),
         );
       }

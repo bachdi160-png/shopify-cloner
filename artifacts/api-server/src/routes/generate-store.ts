@@ -2,7 +2,7 @@ import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod";
 import { scrapeCompetitorStore } from "../modules/scraper.js";
 import { generateShopifySettings } from "../modules/ai.js";
-import { pushSettingsToShopify } from "../modules/shopify.js";
+import { pullSettingsFromShopify, pushSettingsToShopify } from "../modules/shopify.js";
 
 const router: IRouter = Router();
 
@@ -29,11 +29,15 @@ router.post(
 
     const { competitorUrl, targetShopifyUrl, themeId } = parsed.data;
 
-    req.log.info({ competitorUrl, targetShopifyUrl, themeId }, "Starting store generation pipeline");
+    req.log.info(
+      { competitorUrl, targetShopifyUrl, themeId },
+      "Starting Pull→Modify→Push pipeline",
+    );
 
+    // ── Step 1: Scrape competitor store ──────────────────────────────────────
     let scrapedData;
     try {
-      req.log.info({ competitorUrl }, "Step 1/3: Scraping competitor store");
+      req.log.info({ competitorUrl }, "Step 1/4: Scraping competitor store");
       scrapedData = await scrapeCompetitorStore(competitorUrl);
       req.log.info(
         { storeName: scrapedData.storeName, colors: scrapedData.colors },
@@ -49,51 +53,93 @@ router.post(
       return;
     }
 
-    let generatedSettings;
+    // ── Step 2: Pull existing settings_data.json from target theme ───────────
+    let pullResult;
     try {
-      req.log.info("Step 2/3: Generating premium copy with Gemini AI");
-      generatedSettings = await generateShopifySettings(scrapedData);
-      req.log.info("AI generation complete");
+      req.log.info(
+        { targetShopifyUrl, themeId },
+        "Step 2/4: Pulling existing settings_data.json from Shopify theme",
+      );
+      pullResult = await pullSettingsFromShopify(targetShopifyUrl, themeId);
+      req.log.info(
+        { byteLength: pullResult.settingsJson.length },
+        "Pull complete — live schema acquired",
+      );
     } catch (err) {
-      req.log.error({ err }, "AI generation failed");
+      req.log.error({ err }, "Theme pull failed");
       res.status(502).json({
-        error: "Failed to generate settings with Gemini AI",
+        error: "Failed to pull settings_data.json from Shopify theme",
         details: err instanceof Error ? err.message : String(err),
-        step: "ai",
-        scrapedData,
+        step: "pull",
       });
       return;
     }
 
+    // ── Step 3: AI rewrite — schema preserved, only text+colors changed ──────
+    let modifiedSettings;
+    try {
+      req.log.info(
+        "Step 3/4: Rewriting copy and colors with Gemini AI (schema-locked)",
+      );
+      modifiedSettings = await generateShopifySettings(
+        scrapedData,
+        pullResult.settingsJson,
+      );
+      req.log.info("AI rewrite complete");
+    } catch (err) {
+      req.log.error({ err }, "AI generation failed");
+      res.status(502).json({
+        error: "Failed to generate modified settings with Gemini AI",
+        details: err instanceof Error ? err.message : String(err),
+        step: "ai",
+        scrapedData,
+        pulledSettings: pullResult.settings,
+      });
+      return;
+    }
+
+    // ── Step 4: Push modified settings back to Shopify ───────────────────────
     let pushResult;
     try {
       req.log.info(
         { targetShopifyUrl, themeId },
-        "Step 3/3: Pushing settings to Shopify theme via CLI",
+        "Step 4/4: Pushing modified settings_data.json back to Shopify",
       );
-      pushResult = await pushSettingsToShopify({
-        storeUrl: targetShopifyUrl,
+      pushResult = await pushSettingsToShopify(
+        targetShopifyUrl,
         themeId,
-        settings: generatedSettings,
-      });
-      req.log.info({ themeId }, "Theme push complete");
+        modifiedSettings,
+      );
+      req.log.info({ themeId }, "Push complete — theme updated");
     } catch (err) {
       req.log.error({ err }, "Shopify theme push failed");
       res.status(502).json({
-        error: "Failed to push theme to Shopify via CLI",
+        error: "Failed to push modified settings to Shopify",
         details: err instanceof Error ? err.message : String(err),
-        step: "shopify",
-        generatedSettings,
+        step: "push",
+        modifiedSettings,
       });
       return;
     }
 
     res.status(200).json({
       success: true,
-      message: "Store generation pipeline completed successfully",
-      scrapedData,
-      generatedSettings,
-      pushResult,
+      message: "Pull→Modify→Push pipeline completed successfully",
+      pipeline: {
+        step1_scrape: {
+          storeName: scrapedData.storeName,
+          colors: scrapedData.colors,
+        },
+        step2_pull: {
+          schemaByteLength: pullResult.settingsJson.length,
+          themeId: pullResult.themeId,
+        },
+        step3_ai: {
+          topLevelKeys: Object.keys(modifiedSettings),
+        },
+        step4_push: pushResult,
+      },
+      modifiedSettings,
     });
   },
 );
