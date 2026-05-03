@@ -1,0 +1,29 @@
+{pkgs}: {
+  deps = [
+    pkgs.cups
+    pkgs.alsa-lib
+    pkgs.at-spi2-core
+    pkgs.at-spi2-atk
+    pkgs.fontconfig
+    pkgs.freetype
+    pkgs.cairo
+    pkgs.pango
+    pkgs.mesa
+    pkgs.xorg.libxcb
+    pkgs.xorg.libXrandr
+    pkgs.xorg.libXfixes
+    pkgs.xorg.libXext
+    pkgs.xorg.libXdamage
+    pkgs.xorg.libXcomposite
+    pkgs.xorg.libX11
+    pkgs.libxkbcommon
+    pkgs.libdrm
+    pkgs.expat
+    pkgs.dbus
+    pkgs.atk
+    pkgs.nspr
+    pkgs.nss
+    pkgs.glib
+    pkgs.chromium
+  ];
+}

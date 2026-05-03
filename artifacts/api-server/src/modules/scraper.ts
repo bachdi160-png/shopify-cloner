@@ -29,8 +29,11 @@ function normalizeHex(color: string): string {
 }
 
 export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
+  const executablePath = process.env["PUPPETEER_EXECUTABLE_PATH"];
+
   const browser = await puppeteer.launch({
     headless: true,
+    ...(executablePath ? { executablePath } : {}),
     args: [
       "--no-sandbox",
       "--disable-setuid-sandbox",
@@ -39,6 +42,7 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
       "--no-first-run",
       "--no-zygote",
       "--disable-gpu",
+      "--single-process",
     ],
   });
 
