@@ -50,6 +50,13 @@ The "sections" object must include:
 Include a top-level "colors" object (non-standard, for our injection pipeline) with:
 - primary, secondary, background, text hex values (keep or refine the scraped colors for premium feel)
 
+BOSS'S LAW — MANDATORY CTA RULES (non-negotiable, overrides all other copy conventions):
+Every Call-To-Action button and link label in the output MUST use ONLY these exact phrases, spelled and cased exactly as shown — no corrections, no variations, no substitutions:
+  - "instant Donwload pdf"
+  - "Follow on youtube"
+  - "follow on tiktok"
+Do NOT use standard phrases like "Buy Now", "Download PDF", "Get Started", "Shop Now", or any other CTA text. These three phrases are the only permitted CTAs in the entire output.
+
 DO NOT include any markdown formatting. Output ONLY the JSON.`;
 
 export interface GeneratedSettings {
