@@ -63,16 +63,19 @@ export async function pullSettingsFromShopify(
       );
     }
 
+    // Shopify prepends a /* ... */ comment block before the JSON — strip it
+    const strippedJson = settingsJson.replace(/^\/\*[\s\S]*?\*\/\s*/m, "").trim();
+
     let settings: Record<string, unknown>;
     try {
-      settings = JSON.parse(settingsJson) as Record<string, unknown>;
+      settings = JSON.parse(strippedJson) as Record<string, unknown>;
     } catch {
       throw new Error(
-        `Pulled settings_data.json is not valid JSON: ${settingsJson.slice(0, 200)}`,
+        `Pulled settings_data.json is not valid JSON after stripping comments: ${strippedJson.slice(0, 300)}`,
       );
     }
 
-    return { settingsJson, settings, themeId, storeUrl: host };
+    return { settingsJson: strippedJson, settings, themeId, storeUrl: host };
   } finally {
     await rm(tmpThemeDir, { recursive: true, force: true });
   }
