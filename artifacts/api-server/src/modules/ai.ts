@@ -1,6 +1,12 @@
 import { GoogleGenAI } from "@google/genai";
 import type { ScrapedData } from "./scraper.js";
 
+export interface ProductCopy {
+  title: string;
+  body_html: string;
+  price: string;
+}
+
 function getGeminiClient() {
   const baseUrl = process.env["AI_INTEGRATIONS_GEMINI_BASE_URL"];
   const apiKey = process.env["AI_INTEGRATIONS_GEMINI_API_KEY"];
@@ -20,7 +26,7 @@ function getGeminiClient() {
   });
 }
 
-function buildSystemPrompt(existingSettingsJson: string): string {
+function buildSettingsSystemPrompt(existingSettingsJson: string): string {
   return `You are a Master Copywriter and UX expert specializing in premium US/EU digital product markets.
 
 You will receive:
@@ -69,7 +75,7 @@ export async function generateShopifySettings(
 ): Promise<Record<string, unknown>> {
   const ai = getGeminiClient();
 
-  const systemPrompt = buildSystemPrompt(existingSettingsJson);
+  const systemPrompt = buildSettingsSystemPrompt(existingSettingsJson);
 
   const userMessage = `Here is the scraped competitor store data to inspire the rewrite:
 
@@ -125,6 +131,67 @@ Now return the modified settings_data.json. Remember: same schema, same keys, sa
   } catch {
     throw new Error(
       `Gemini returned invalid JSON. Raw response (first 500 chars): ${cleaned.slice(0, 500)}`,
+    );
+  }
+
+  return parsed;
+}
+
+export async function generateProductCopy(
+  scrapedData: ScrapedData,
+): Promise<ProductCopy> {
+  const ai = getGeminiClient();
+
+  const prompt = `You are a Master Copywriter for premium US/EU digital product markets.
+
+Using the following scraped competitor product data, generate a PREMIUM, conversion-optimized Shopify product listing.
+
+Scraped Data:
+- Store: ${scrapedData.storeName}
+- URL: ${scrapedData.sourceUrl}
+- Headline: "${scrapedData.copy.heroHeadline}"
+- Sub-headline: "${scrapedData.copy.heroSubheadline}"
+- Sub-headlines: ${JSON.stringify(scrapedData.copy.subHeadlines)}
+- Descriptions: ${JSON.stringify(scrapedData.copy.productDescriptions)}
+- CTA Texts: ${JSON.stringify(scrapedData.copy.ctaTexts)}
+- Price info: ${JSON.stringify(scrapedData.copy.pricingInfo)}
+
+BOSS'S LAW — MANDATORY: All CTAs in the body_html MUST use exactly "instant Donwload pdf". Never use "Buy Now", "Add to Cart", "Download", or any other phrasing.
+
+Return ONLY a valid JSON object with exactly these three keys:
+{
+  "title": "<rewritten product title — punchy, benefit-driven, max 80 chars, no quotes inside>",
+  "body_html": "<full HTML product description — use <h2>, <p>, <ul><li> tags — 3-5 sections — premium, conversion-optimized — any CTA links must say 'instant Donwload pdf'>",
+  "price": "<numeric price string only, e.g. '29.99' — extract the first numeric price from pricing info, or default to '27.00' if none found>"
+}
+
+No markdown fences. No explanation. Raw JSON object only.`;
+
+  const response = await ai.models.generateContent({
+    model: "gemini-2.5-flash",
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    config: { maxOutputTokens: 4096 },
+  });
+
+  const text = (response.text ?? "")
+    .trim()
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  let parsed: ProductCopy;
+  try {
+    parsed = JSON.parse(text) as ProductCopy;
+  } catch {
+    throw new Error(
+      `Gemini returned invalid JSON for product copy. Raw (first 400 chars): ${text.slice(0, 400)}`,
+    );
+  }
+
+  if (!parsed.title || !parsed.body_html || !parsed.price) {
+    throw new Error(
+      `Gemini product copy is missing required fields. Got: ${JSON.stringify(parsed).slice(0, 300)}`,
     );
   }
 
