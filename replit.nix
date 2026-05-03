@@ -1,5 +1,6 @@
 {pkgs}: {
   deps = [
+    pkgs.curl
     pkgs.cups
     pkgs.alsa-lib
     pkgs.at-spi2-core
