@@ -14,13 +14,12 @@ function getGeminiClientAndModel() {
   const client = new GoogleGenerativeAI(apiKey);
   return client.getGenerativeModel(
     {
-      model: "gemini-2.5-pro",
+      model: "gemini-2.5-flash",
       generationConfig: {
-        responseMimeType: "application/json",
         maxOutputTokens: 8192,
       },
     },
-    { baseUrl },
+    { baseUrl, apiVersion: "v1" },
   );
 }
 
