@@ -1,5 +1,4 @@
 import { spawn } from "child_process";
-import { existsSync } from "fs";
 import { mkdir, writeFile, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -19,20 +18,6 @@ export interface ShopifyPushResult {
   storeUrl: string;
 }
 
-function findShopifyCLI(): string {
-  const candidates = [
-    join(process.cwd(), "node_modules", ".bin", "shopify"),
-    join(process.cwd(), "..", "..", "node_modules", ".bin", "shopify"),
-    "/home/runner/workspace/node_modules/.bin/shopify",
-  ];
-
-  for (const p of candidates) {
-    if (existsSync(p)) return p;
-  }
-
-  return "shopify";
-}
-
 export async function pushSettingsToShopify(
   options: ShopifyPushOptions,
 ): Promise<ShopifyPushResult> {
@@ -40,16 +25,14 @@ export async function pushSettingsToShopify(
 
   const storeHost = storeUrl.replace(/^https?:\/\//, "").replace(/\/$/, "");
 
-  const { colors, ...themeSettings } = settings;
+  const { colors: _colors, ...themeSettings } = settings;
 
   const settingsData = {
+    current: "Default",
+    sections: {},
+    content_for_index: [],
+    blocks: {},
     ...themeSettings,
-    ...(themeSettings.current ? {} : { current: "Default" }),
-    ...(themeSettings.sections ? {} : { sections: {} }),
-    ...(themeSettings.content_for_index
-      ? {}
-      : { content_for_index: [] }),
-    ...(themeSettings.blocks ? {} : { blocks: {} }),
   };
 
   const tmpId = randomBytes(8).toString("hex");
@@ -64,23 +47,24 @@ export async function pushSettingsToShopify(
       "utf-8",
     );
 
-    const shopifyBin = findShopifyCLI();
-
-    const pushArgs = [
-      "theme",
-      "push",
-      "--store",
-      storeHost,
-      "--theme",
-      themeId,
-      "--only",
-      "config/settings_data.json",
-      "--path",
-      tmpThemeDir,
-      "--no-color",
-    ];
-
-    const output = await runCommand(shopifyBin, pushArgs, { cwd: tmpThemeDir });
+    const output = await runCommand(
+      "npx",
+      [
+        "shopify",
+        "theme",
+        "push",
+        "--store",
+        storeHost,
+        "--theme",
+        themeId,
+        "--only",
+        "config/settings_data.json",
+        "--path",
+        tmpThemeDir,
+        "--no-color",
+      ],
+      { cwd: tmpThemeDir },
+    );
 
     return {
       success: true,
@@ -132,7 +116,7 @@ function runCommand(
     });
 
     proc.on("error", (err) => {
-      reject(new Error(`Failed to spawn shopify CLI: ${err.message}`));
+      reject(new Error(`Failed to run npx shopify: ${err.message}`));
     });
   });
 }
