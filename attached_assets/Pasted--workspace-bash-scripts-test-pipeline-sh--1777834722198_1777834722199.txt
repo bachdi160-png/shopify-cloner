@@ -1,0 +1,253 @@
+~/workspace$ bash scripts/test-pipeline.sh
+============================================================
+  Shopify Auto-Injector — Pipeline Test
+  Competitor : https://www.medicalnote.in/products/all-medical-notes-bundle
+  Store      : az2fjs-ch.myshopify.com
+  Theme ID   : 158775902441
+============================================================
+
+bash scripts/test-pipeline.sh https://some-other-store.com 987654321
+{
+  "success": true,
+  "message": "Pull→Modify→Push pipeline completed successfully",
+  "pipeline": {
+    "step1_scrape": {
+      "storeName": "All 21 Medical Notes Bundle",
+      "colors": {
+        "primary": "#001d39",
+        "secondary": "#ffffff",
+        "background": "#000000",
+        "text": "#121212"
+      }
+    },
+    "step2_pull": {
+      "schemaByteLength": 6454,
+      "themeId": "158775902441"
+    },
+    "step3_ai": {
+      "topLevelKeys": [
+        "current",
+        "presets"
+      ]
+    },
+    "step4_push": {
+      "success": true,
+      "output": "npm warn Unknown env config \"minimum-release-age\". This will stop working in the next major version of npm.\nnpm warn Unknown env config \"npm-globalconfig\". This will stop working in the next major version of npm.\nnpm warn Unknown env config \"verify-deps-before-run\". This will stop working in the next major version of npm.\nnpm warn Unknown env config \"_jsr-registry\". This will stop working in the next major version of npm.\nnpm warn Unknown env config \"catalog\". This will stop working in the next major version of npm.\nnpm warn Unknown env config \"recursive\". This will stop working in the next major version of npm.\nnpm warn Unknown env config \"overrides\". This will stop working in the next major version of npm.\n╭─ warning ────────────────────────────────────────────────────────────────────╮\n│                                                                              │\n│  It doesn't seem like you're running this command in a theme directory.      │\n│                                                                              │\n╰──────────────────────────────────────────────────────────────────────────────╯\n\n\n\n\n╭─ success ────────────────────────────────────────────────────────────────────╮\n│                                                                              │\n│  The theme 'Ride' (#158775902441) was pushed successfully.                   │\n│                                                                              │\n│  Next steps                                                                  │\n│    • View your theme [1]                                                     │\n│    • Customize your theme at the theme editor [2]                            │\n│                                                                              │\n╰──────────────────────────────────────────────────────────────────────────────╯\n[1] https://az2fjs-ch.myshopify.com?preview_theme_id=158775902441\n[2] https://az2fjs-ch.myshopify.com/admin/themes/158775902441/editor\n\n",
+      "themeId": "158775902441",
+      "storeUrl": "az2fjs-ch.myshopify.com"
+    }
+  },
+  "modifiedSettings": {
+    "current": "Ride",
+    "presets": {
+      "Ride": {
+        "logo_width": 80,
+        "color_schemes": {
+          "scheme-1": {
+            "settings": {
+              "background": "#000000",
+              "background_gradient": "",
+              "text": "#ffffff",
+              "button": "#001d39",
+              "button_label": "#ffffff",
+              "secondary_button_label": "#001d39",
+              "shadow": "#ffffff"
+            }
+          },
+          "scheme-2": {
+            "settings": {
+              "background": "#000000",
+              "background_gradient": "",
+              "text": "#ffffff",
+              "button": "#ffffff",
+              "button_label": "#121212",
+              "secondary_button_label": "#ffffff",
+              "shadow": "#ffffff"
+            }
+          },
+          "scheme-3": {
+            "settings": {
+              "background": "#ffffff",
+              "background_gradient": "",
+              "text": "#121212",
+              "button": "#001d39",
+              "button_label": "#ffffff",
+              "secondary_button_label": "#121212",
+              "shadow": "#ffffff"
+            }
+          },
+          "scheme-4": {
+            "settings": {
+              "background": "#001d39",
+              "background_gradient": "",
+              "text": "#ffffff",
+              "button": "#121212",
+              "button_label": "#ffffff",
+              "secondary_button_label": "#ffffff",
+              "shadow": "#ffffff"
+            }
+          },
+          "scheme-5": {
+            "settings": {
+              "background": "#ffffff",
+              "background_gradient": "",
+              "text": "#121212",
+              "button": "#001d39",
+              "button_label": "#ffffff",
+              "secondary_button_label": "#121212",
+              "shadow": "#ffffff"
+            }
+          }
+        },
+        "type_header_font": "oswald_n5",
+        "heading_scale": 140,
+        "type_body_font": "figtree_n5",
+        "body_scale": 100,
+        "page_width": 1600,
+        "spacing_sections": 52,
+        "spacing_grid_horizontal": 40,
+        "spacing_grid_vertical": 40,
+        "animations_reveal_on_scroll": true,
+        "animations_hover_elements": "none",
+        "buttons_border_thickness": 1,
+        "buttons_border_opacity": 100,
+        "buttons_radius": 0,
+        "buttons_shadow_opacity": 0,
+        "buttons_shadow_horizontal_offset": 0,
+        "buttons_shadow_vertical_offset": 4,
+        "buttons_shadow_blur": 5,
+        "variant_pills_border_thickness": 1,
+        "variant_pills_border_opacity": 55,
+        "variant_pills_radius": 40,
+        "variant_pills_shadow_opacity": 0,
+        "variant_pills_shadow_horizontal_offset": 0,
+        "variant_pills_shadow_vertical_offset": 4,
+        "variant_pills_shadow_blur": 5,
+        "inputs_border_thickness": 1,
+        "inputs_border_opacity": 55,
+        "inputs_radius": 0,
+        "inputs_shadow_opacity": 0,
+        "inputs_shadow_horizontal_offset": 0,
+        "inputs_shadow_vertical_offset": 4,
+        "inputs_shadow_blur": 5,
+        "card_style": "card",
+        "card_image_padding": 0,
+        "card_text_alignment": "left",
+        "card_color_scheme": "scheme-2",
+        "card_border_thickness": 0,
+        "card_border_opacity": 10,
+        "card_corner_radius": 0,
+        "card_shadow_opacity": 0,
+        "card_shadow_horizontal_offset": 0,
+        "card_shadow_vertical_offset": 4,
+        "card_shadow_blur": 5,
+        "collection_card_style": "card",
+        "collection_card_image_padding": 0,
+        "collection_card_text_alignment": "left",
+        "collection_card_color_scheme": "scheme-2",
+        "collection_card_border_thickness": 0,
+        "collection_card_border_opacity": 10,
+        "collection_card_corner_radius": 0,
+        "collection_card_shadow_opacity": 0,
+        "collection_card_shadow_horizontal_offset": 0,
+        "collection_card_shadow_vertical_offset": 4,
+        "collection_card_shadow_blur": 5,
+        "blog_card_style": "card",
+        "blog_card_image_padding": 0,
+        "blog_card_text_alignment": "left",
+        "blog_card_color_scheme": "scheme-2",
+        "blog_card_border_thickness": 0,
+        "blog_card_border_opacity": 10,
+        "blog_card_corner_radius": 0,
+        "blog_card_shadow_opacity": 0,
+        "blog_card_shadow_horizontal_offset": 0,
+        "blog_card_shadow_vertical_offset": 4,
+        "blog_card_shadow_blur": 5,
+        "text_boxes_border_thickness": 0,
+        "text_boxes_border_opacity": 10,
+        "text_boxes_radius": 0,
+        "text_boxes_shadow_opacity": 0,
+        "text_boxes_shadow_horizontal_offset": 0,
+        "text_boxes_shadow_vertical_offset": 4,
+        "text_boxes_shadow_blur": 5,
+        "media_border_thickness": 0,
+        "media_border_opacity": 10,
+        "media_radius": 0,
+        "media_shadow_opacity": 0,
+        "media_shadow_horizontal_offset": 0,
+        "media_shadow_vertical_offset": 4,
+        "media_shadow_blur": 5,
+        "popup_border_thickness": 1,
+        "popup_border_opacity": 10,
+        "popup_corner_radius": 0,
+        "popup_shadow_opacity": 0,
+        "popup_shadow_horizontal_offset": 0,
+        "popup_shadow_vertical_offset": 4,
+        "popup_shadow_blur": 5,
+        "drawer_border_thickness": 1,
+        "drawer_border_opacity": 10,
+        "drawer_shadow_opacity": 0,
+        "drawer_shadow_horizontal_offset": 0,
+        "drawer_shadow_vertical_offset": 4,
+        "drawer_shadow_blur": 5,
+        "badge_position": "bottom left",
+        "badge_corner_radius": 40,
+        "sale_badge_color_scheme": "scheme-3",
+        "sold_out_badge_color_scheme": "scheme-1",
+        "brand_headline": "Your Entire Syllabus, Mastered. Simplified by Experts.",
+        "brand_description": "<p>Unlock unparalleled academic success. Our meticulously crafted, exam-ready notes accelerate your learning and guarantee higher scores.</p>",
+        "brand_image_width": 100,
+        "social_twitter_link": "",
+        "social_facebook_link": "",
+        "social_pinterest_link": "",
+        "social_instagram_link": "",
+        "social_tiktok_link": "",
+        "social_tumblr_link": "",
+        "social_snapchat_link": "",
+        "social_youtube_link": "",
+        "social_vimeo_link": "",
+        "predictive_search_enabled": true,
+        "predictive_search_show_vendor": false,
+        "predictive_search_show_price": false,
+        "currency_code_enabled": true,
+        "cart_type": "notification",
+        "show_vendor": false,
+        "show_cart_note": false,
+        "cart_drawer_collection": "",
+        "cart_color_scheme": "scheme-1",
+        "sections": {
+          "main-password-header": {
+            "type": "main-password-header",
+            "settings": {
+              "color_scheme": "scheme-1"
+            }
+          },
+          "main-password-footer": {
+            "type": "main-password-footer",
+            "settings": {
+              "color_scheme": "scheme-1"
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+Done.
+~/workspace$ bash scripts/test-pipeline.sh https://some-other-store.com 987654321
+============================================================
+  Shopify Auto-Injector — Pipeline Test
+  Competitor : https://some-other-store.com
+  Store      : az2fjs-ch.myshopify.com
+  Theme ID   : 987654321
+============================================================
+
+{
+  "error": "Failed to scrape competitor store",
+  "details": "net::ERR_NAME_NOT_RESOLVED at https://some-other-store.com",
+  "step": "scrape"
+}
+
+Done.
+~/workspace$ 
