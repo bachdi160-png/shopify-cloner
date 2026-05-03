@@ -1,7 +1,7 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { GoogleGenAI } from "@google/genai";
 import type { ScrapedData } from "./scraper.js";
 
-function getGeminiClientAndModel() {
+function getGeminiClient() {
   const baseUrl = process.env["AI_INTEGRATIONS_GEMINI_BASE_URL"];
   const apiKey = process.env["AI_INTEGRATIONS_GEMINI_API_KEY"];
 
@@ -11,16 +11,13 @@ function getGeminiClientAndModel() {
     );
   }
 
-  const client = new GoogleGenerativeAI(apiKey);
-  return client.getGenerativeModel(
-    {
-      model: "gemini-2.5-flash",
-      generationConfig: {
-        maxOutputTokens: 8192,
-      },
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      apiVersion: "",
+      baseUrl,
     },
-    { baseUrl, apiVersion: "v1" },
-  );
+  });
 }
 
 const SYSTEM_PROMPT = `You are a Master Copywriter and UX expert specializing in premium US/EU digital product markets.
@@ -75,7 +72,7 @@ export interface GeneratedSettings {
 export async function generateShopifySettings(
   scrapedData: ScrapedData,
 ): Promise<GeneratedSettings> {
-  const model = getGeminiClientAndModel();
+  const ai = getGeminiClient();
 
   const userMessage = `Here is the scraped competitor store data:
 
@@ -98,12 +95,19 @@ Pricing Info: ${JSON.stringify(scrapedData.copy.pricingInfo)}
 
 Rewrite all copy for a premium US/EU market and generate a valid settings_data.json structure.`;
 
-  const result = await model.generateContent([
-    { text: SYSTEM_PROMPT },
-    { text: userMessage },
-  ]);
+  const response = await ai.models.generateContent({
+    model: "gemini-2.5-flash",
+    contents: [
+      { role: "user", parts: [{ text: SYSTEM_PROMPT }] },
+      { role: "model", parts: [{ text: "Understood. I will analyze the data and output only raw JSON following all rules including Boss's Law for CTAs." }] },
+      { role: "user", parts: [{ text: userMessage }] },
+    ],
+    config: {
+      maxOutputTokens: 8192,
+    },
+  });
 
-  const responseText = result.response.text().trim();
+  const responseText = (response.text ?? "").trim();
 
   const cleaned = responseText
     .replace(/^```json\s*/i, "")

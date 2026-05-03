@@ -28,11 +28,11 @@ export async function pushSettingsToShopify(
   const { colors: _colors, ...themeSettings } = settings;
 
   const settingsData = {
-    current: "Default",
-    sections: {},
-    content_for_index: [],
-    blocks: {},
     ...themeSettings,
+    current: themeSettings["current"] ?? "Default",
+    sections: themeSettings["sections"] ?? {},
+    content_for_index: themeSettings["content_for_index"] ?? [],
+    blocks: themeSettings["blocks"] ?? {},
   };
 
   const tmpId = randomBytes(8).toString("hex");
