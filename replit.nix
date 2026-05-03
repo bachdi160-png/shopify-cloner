@@ -1,5 +1,6 @@
 {pkgs}: {
   deps = [
+    pkgs.jq
     pkgs.curl
     pkgs.cups
     pkgs.alsa-lib
