@@ -19,49 +19,47 @@ function getGeminiClient() {
 
   return new GoogleGenAI({
     apiKey,
-    httpOptions: {
-      apiVersion: "",
-      baseUrl,
-    },
+    httpOptions: { apiVersion: "", baseUrl },
   });
 }
+
+// ── Settings rewrite ──────────────────────────────────────────────────────────
 
 function buildSettingsSystemPrompt(existingSettingsJson: string): string {
   return `You are a Master Copywriter and UX expert specializing in premium US/EU digital product markets.
 
 You will receive:
 1. The EXACT current settings_data.json pulled live from a Shopify theme.
-2. Scraped competitor store data (copy and colors).
+2. Scraped competitor store data (copy, colors, branding).
 
 YOUR ONLY JOB IS TO MODIFY THE PROVIDED JSON — NOT CREATE A NEW ONE.
 
 SCHEMA PRESERVATION RULES (absolute, non-negotiable):
-- You MUST return the EXACT same JSON structure as the input below.
-- You MUST NOT add any new keys.
-- You MUST NOT remove any existing keys.
-- You MUST NOT change any data types (if a value is a boolean, number, array, or null — leave it exactly as-is).
-- You MUST NOT change any key names.
-- You MUST NOT change the "current" value or any preset names.
-- The ONLY values you are allowed to change are:
-  a) String values that represent visible text (headings, descriptions, labels, button text).
-  b) String values that are hex color codes (e.g. "#RRGGBB" or "#RGB").
+- Return the EXACT same JSON structure as the input below.
+- Do NOT add any new keys. Do NOT remove any existing keys.
+- Do NOT change data types (boolean/number/array/null stay exactly as-is).
+- Do NOT change key names or the "current" value or any preset names.
+- The ONLY values you may change:
+  a) String values representing visible text (headings, descriptions, labels, button text).
+  b) String values that are hex color codes (e.g. "#RRGGBB").
 
-REWRITING RULES for text strings:
-- Rewrite text to be extremely trustworthy, aggressively conversion-optimized, and premium for a US/EU audience.
-- Use power words, social proof language, urgency triggers, and clear value propositions.
-- Keep text concise and punchy.
+COLOR REWRITE RULES:
+- Replace ALL hex color values with the competitor's brand colors.
+- Primary/accent color → use the competitor's primary color.
+- Background colors → use the competitor's background color.
+- Text colors → use the competitor's text color.
+- Be consistent and comprehensive — update every color scheme entry.
 
 BOSS'S LAW — MANDATORY CTA RULES (non-negotiable, overrides everything):
-Every Call-To-Action button label or link text MUST use ONLY these exact phrases, spelled and cased exactly as shown:
+Every CTA button label MUST use ONLY these exact phrases:
   - "instant Donwload pdf"
   - "Follow on youtube"
   - "follow on tiktok"
-Do NOT use "Buy Now", "Download PDF", "Get Started", "Shop Now", or any other CTA variant.
 
 OUTPUT RULES:
-- Output ONLY the modified JSON object. No markdown, no code fences, no explanation, no extra keys.
-- The output must be valid, parseable JSON.
-- The output structure must be byte-for-byte identical in schema to the input JSON below.
+- Output ONLY the modified JSON object. No markdown, no code fences, no explanation.
+- Valid, parseable JSON only.
+- Schema must be byte-for-byte identical in structure to the input.
 
 EXISTING settings_data.json TO MODIFY:
 \`\`\`json
@@ -82,29 +80,28 @@ export async function generateShopifySettings(
     .map((s) => `  • ${s.heading}: ${s.body.slice(0, 120)}`)
     .join("\n");
 
-  const userMessage = `Here is the scraped competitor store data to inspire the rewrite:
+  const userMessage = `Competitor store data to inspire the rewrite:
 
-Store Name: ${scrapedData.storeName}
-Source URL: ${scrapedData.sourceUrl}
+Store: ${scrapedData.storeName}
+URL: ${scrapedData.sourceUrl}
 
-EXTRACTED COLORS (use these to replace existing hex color values):
-- Primary: ${scrapedData.colors.primary}
+BRAND COLORS (apply these to ALL color scheme entries in the settings JSON):
+- Primary/Accent: ${scrapedData.colors.primary}
 - Secondary: ${scrapedData.colors.secondary}
 - Background: ${scrapedData.colors.background}
 - Text: ${scrapedData.colors.text}
 
-EXTRACTED COPY (use this as inspiration for rewriting text strings):
+COPY:
 Hero Headline: "${scrapedData.copy.heroHeadline}"
 Hero Subheadline: "${scrapedData.copy.heroSubheadline}"
 Sub-headlines: ${JSON.stringify(scrapedData.copy.subHeadlines)}
-Product Descriptions: ${JSON.stringify(scrapedData.copy.productDescriptions.slice(0, 3))}
-CTA Button Texts: ${JSON.stringify(scrapedData.copy.ctaTexts)}
-Pricing Info: ${JSON.stringify(scrapedData.copy.pricingInfo)}
+Descriptions: ${JSON.stringify(scrapedData.copy.productDescriptions.slice(0, 3))}
+CTAs: ${JSON.stringify(scrapedData.copy.ctaTexts)}
 
 PRODUCT SECTIONS:
 ${sectionsSnippet}
 
-Now return the modified settings_data.json. Remember: same schema, same keys, same structure — only text strings and hex colors changed. Apply Boss's Law to all CTAs.`;
+Return the modified settings_data.json. Same schema, same keys — only text strings and hex colors changed. Apply Boss's Law to all CTAs.`;
 
   const response = await ai.models.generateContent({
     model: "gemini-2.5-flash",
@@ -112,22 +109,17 @@ Now return the modified settings_data.json. Remember: same schema, same keys, sa
       { role: "user", parts: [{ text: systemPrompt }] },
       {
         role: "model",
-        parts: [
-          {
-            text: "Understood. I will modify ONLY the text and color string values in the provided JSON, preserving every key, data type, and structural element exactly. I will apply Boss's Law to all CTAs. Returning the modified JSON now.",
-          },
-        ],
+        parts: [{
+          text: "Understood. Modifying ONLY text and hex color values, preserving all structure. Applying Boss's Law to CTAs. Returning modified JSON now.",
+        }],
       },
       { role: "user", parts: [{ text: userMessage }] },
     ],
-    config: {
-      maxOutputTokens: 8192,
-    },
+    config: { maxOutputTokens: 8192 },
   });
 
-  const responseText = (response.text ?? "").trim();
-
-  const cleaned = responseText
+  const cleaned = (response.text ?? "")
+    .trim()
     .replace(/^```json\s*/i, "")
     .replace(/^```\s*/i, "")
     .replace(/\s*```$/i, "")
@@ -138,21 +130,22 @@ Now return the modified settings_data.json. Remember: same schema, same keys, sa
     parsed = JSON.parse(cleaned) as Record<string, unknown>;
   } catch {
     throw new Error(
-      `Gemini returned invalid JSON. Raw response (first 500 chars): ${cleaned.slice(0, 500)}`,
+      `Gemini returned invalid JSON for settings. Raw (first 500 chars): ${cleaned.slice(0, 500)}`,
     );
   }
 
   return parsed;
 }
 
+// ── Product copy generation ───────────────────────────────────────────────────
+
 export async function generateProductCopy(
   scrapedData: ScrapedData,
 ): Promise<ProductCopy> {
   const ai = getGeminiClient();
 
-  // Use the full scraped HTML body if available, otherwise fall back to text snippets
   const bodyContext = scrapedData.copy.fullBodyHtml
-    ? `Full product description HTML (use this as the primary source):\n${scrapedData.copy.fullBodyHtml.slice(0, 6000)}`
+    ? `Full product description HTML (primary source):\n${scrapedData.copy.fullBodyHtml.slice(0, 6000)}`
     : `Product descriptions: ${JSON.stringify(scrapedData.copy.productDescriptions)}`;
 
   const sectionsContext = scrapedData.copy.allSections.length
@@ -164,32 +157,31 @@ export async function generateProductCopy(
 
   const prompt = `You are a Master Copywriter for premium US/EU digital product markets.
 
-Using the following scraped competitor product data, generate a PREMIUM, conversion-optimized Shopify product listing that copies the full essence, structure, and selling points of the competitor product.
+Generate a PREMIUM, conversion-optimized Shopify product listing that fully copies the structure, bundle items, and selling points of this competitor product.
 
-Scraped Data:
+Data:
 - Store: ${scrapedData.storeName}
-- URL: ${scrapedData.sourceUrl}
-- Main Title: "${scrapedData.copy.heroHeadline}"
+- Title: "${scrapedData.copy.heroHeadline}"
 - Sub-headline: "${scrapedData.copy.heroSubheadline}"
 - Sub-headlines: ${JSON.stringify(scrapedData.copy.subHeadlines)}
-- CTA Texts: ${JSON.stringify(scrapedData.copy.ctaTexts)}
-- Price info: ${JSON.stringify(scrapedData.copy.pricingInfo)}
+- CTAs: ${JSON.stringify(scrapedData.copy.ctaTexts)}
+- Pricing: ${JSON.stringify(scrapedData.copy.pricingInfo)}
 
 ${bodyContext}
 ${sectionsContext}
 
-BOSS'S LAW — MANDATORY: All CTAs in the body_html MUST use exactly "instant Donwload pdf". Never use "Buy Now", "Add to Cart", "Download", or any other phrasing.
+BOSS'S LAW: All CTAs in body_html MUST use exactly "instant Donwload pdf".
 
-COPY ALL CONTENT: Reproduce the full product offering — all bundle items, features, benefits, sections, and selling points — rewritten in premium conversion-optimized English. The body_html should be comprehensive and rich.
+COPY EVERYTHING: Reproduce all bundle items, features, benefits, sections. Rich and comprehensive body_html.
 
-Return ONLY a valid JSON object with exactly these three keys:
+Return ONLY valid JSON:
 {
-  "title": "<rewritten product title — punchy, benefit-driven, max 80 chars, no quotes inside>",
-  "body_html": "<Full rich HTML description — use <h2>, <h3>, <p>, <ul><li>, <strong> tags — reproduce ALL sections, bundle items, features, and selling points from the competitor — comprehensive is better — any CTA links must say 'instant Donwload pdf'>",
-  "price": "<numeric price string only, e.g. '29.99' — extract the first numeric price from pricing info, or default to '27.00' if none found>"
+  "title": "<punchy benefit-driven title, max 80 chars>",
+  "body_html": "<Full rich HTML — use h2, h3, p, ul/li, strong — reproduce ALL sections, bundle items, features — comprehensive — CTAs say 'instant Donwload pdf'>",
+  "price": "<numeric price string e.g. '29.99' — first price from data or default '27.00'>"
 }
 
-No markdown fences. No explanation. Raw JSON object only.`;
+No markdown fences. Raw JSON only.`;
 
   const response = await ai.models.generateContent({
     model: "gemini-2.5-flash",
@@ -209,15 +201,246 @@ No markdown fences. No explanation. Raw JSON object only.`;
     parsed = JSON.parse(text) as ProductCopy;
   } catch {
     throw new Error(
-      `Gemini returned invalid JSON for product copy. Raw (first 400 chars): ${text.slice(0, 400)}`,
+      `Gemini invalid JSON for product copy. Raw: ${text.slice(0, 400)}`,
     );
   }
 
   if (!parsed.title || !parsed.body_html || !parsed.price) {
     throw new Error(
-      `Gemini product copy is missing required fields. Got: ${JSON.stringify(parsed).slice(0, 300)}`,
+      `Gemini product copy missing fields. Got: ${JSON.stringify(parsed).slice(0, 300)}`,
     );
   }
 
   return parsed;
+}
+
+// ── CSS override generation ───────────────────────────────────────────────────
+
+export interface BrandingData {
+  colors: {
+    primary: string;
+    secondary: string;
+    accent: string;
+    background: string;
+    textPrimary: string;
+  };
+  typography: {
+    fontFamilies: { primary: string; heading: string };
+    fontSizes: { h1: string; h2: string; body: string };
+  };
+  spacing: { borderRadius: string };
+  components: {
+    buttonPrimary: { background: string; textColor: string; borderRadius: string };
+    buttonSecondary: { background: string; textColor: string; borderRadius: string };
+  };
+  storeName: string;
+  heroHeadline: string;
+  heroSubheadline: string;
+  animationClasses: string[];
+  pageStructure: string;
+  computedCSS: string;
+}
+
+function hexToRgb(hex: string): string {
+  const clean = hex.replace(/^#/, "");
+  const r = parseInt(clean.substring(0, 2), 16);
+  const g = parseInt(clean.substring(2, 4), 16);
+  const b = parseInt(clean.substring(4, 6), 16);
+  return `${r}, ${g}, ${b}`;
+}
+
+export async function generateCSSOverrides(
+  branding: BrandingData,
+  baseCss: string,
+): Promise<string> {
+  const ai = getGeminiClient();
+
+  const prompt = `You are an expert Shopify theme developer and CSS engineer.
+
+Your task: Generate a complete CSS override file that transforms a Shopify store to match the competitor's visual design EXACTLY.
+
+COMPETITOR BRAND SYSTEM:
+Colors:
+  Primary (Red): ${branding.colors.primary}
+  Accent (Navy): ${branding.colors.accent}
+  Secondary (Light Blue): ${branding.colors.secondary}
+  Background: ${branding.colors.background}
+  Text: ${branding.colors.textPrimary}
+
+Typography:
+  Heading Font: "${branding.typography.fontFamilies.heading}"
+  Body Font: "${branding.typography.fontFamilies.primary}"
+  H1 size: ${branding.typography.fontSizes.h1}
+  H2 size: ${branding.typography.fontSizes.h2}
+  Body size: ${branding.typography.fontSizes.body}
+
+Border Radius: ${branding.spacing.borderRadius}
+
+Buttons:
+  Primary: bg=${branding.components.buttonPrimary.background}, text=${branding.components.buttonPrimary.textColor}, radius=${branding.components.buttonPrimary.borderRadius}
+  Secondary: bg=${branding.components.buttonSecondary.background}, text=${branding.components.buttonSecondary.textColor}
+
+Theme Store Name: "${branding.storeName}"
+Hero Headline: "${branding.heroHeadline}"
+Hero Sub: "${branding.heroSubheadline}"
+
+Animation classes detected on competitor site:
+${branding.animationClasses.slice(0, 20).join(", ")}
+
+Sample of competitor computed CSS:
+${branding.computedCSS.slice(0, 2000)}
+
+Sample of the store's current base.css (understand variable names):
+${baseCss.slice(0, 3000)}
+
+REQUIREMENTS — Generate a CSS file that:
+1. Imports Open Sans from Google Fonts (the body font)
+2. Overrides all Shopify Dawn/Debut CSS custom properties (--color-base-text, --color-base-background-1, etc.) with the brand colors as RGB values (e.g. "42, 42, 42" format for Dawn theme variables)
+3. Sets the heading and body font families globally
+4. Styles buttons to match: dark navy (#001D39) background, white text, 12px border radius for primary buttons
+5. Adds a dark navy hero/announcement bar with white text
+6. Adds smooth fade-in and slide-up animations: @keyframes fadeInUp + .fade-in-up { animation: fadeInUp 0.6s ease forwards }
+7. Adds a pulsing "SALE" badge animation
+8. Styles the product page to match: clean white background, large bold navy product title, red price
+9. Adds a gradient banner for announcements (navy to dark navy)
+10. Makes the header/nav dark navy (#001D39) background with white links
+11. Adds hover transitions on all buttons and links
+12. Targets Shopify Dawn theme selectors specifically (.shopify-section, .product, .header, etc.)
+
+OUTPUT: Raw CSS only. No explanation, no markdown fences. Valid CSS that loads correctly in a Shopify theme.`;
+
+  const response = await ai.models.generateContent({
+    model: "gemini-2.5-flash",
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    config: { maxOutputTokens: 8192 },
+  });
+
+  let css = (response.text ?? "").trim();
+
+  // Strip markdown fences if Gemini wrapped it
+  css = css
+    .replace(/^```css\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  if (!css || css.length < 50) {
+    // Fallback: generate hardcoded override
+    css = generateFallbackCSS(branding);
+  }
+
+  return css;
+}
+
+function generateFallbackCSS(branding: BrandingData): string {
+  const primaryRgb = hexToRgb(branding.colors.primary);
+  const accentRgb = hexToRgb(branding.colors.accent);
+  const bgRgb = hexToRgb(branding.colors.background);
+  const textRgb = hexToRgb(branding.colors.textPrimary);
+
+  return `/* Clone Override — auto-generated */
+@import url('https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700;800&display=swap');
+
+/* CSS custom property overrides (Dawn theme format) */
+:root {
+  --color-base-text: ${textRgb};
+  --color-base-background-1: ${bgRgb};
+  --color-base-background-2: ${bgRgb};
+  --color-base-solid-button-labels: 255, 255, 255;
+  --color-base-outline-button-labels: ${accentRgb};
+  --color-base-accent-1: ${primaryRgb};
+  --color-base-accent-2: ${accentRgb};
+  --font-body-family: 'Open Sans', sans-serif;
+  --font-heading-family: 'Open Sans', sans-serif;
+  --font-body-weight: 400;
+  --font-heading-weight: 800;
+  --buttons-radius: 12px;
+  --inputs-radius: 6px;
+}
+
+body { font-family: 'Open Sans', sans-serif; }
+h1, h2, h3, h4 { font-family: 'Open Sans', sans-serif; font-weight: 800; }
+
+/* Header — dark navy */
+.header, .site-header, header[role="banner"], .header__inner {
+  background-color: ${branding.colors.accent} !important;
+}
+.header a, .header__heading-link, .header__menu-item {
+  color: #ffffff !important;
+}
+
+/* Announcement bar */
+.announcement-bar, .announcement-bar__message {
+  background-color: ${branding.colors.primary} !important;
+  color: #ffffff !important;
+  font-weight: 700;
+}
+
+/* Buttons */
+.btn, .button, .shopify-payment-button__button, .product-form__submit,
+button[type="submit"], .cart__checkout-button {
+  background-color: ${branding.colors.accent} !important;
+  color: #ffffff !important;
+  border-radius: 12px !important;
+  border: none !important;
+  font-family: 'Open Sans', sans-serif !important;
+  font-weight: 700 !important;
+  transition: background-color 0.2s ease, transform 0.2s ease !important;
+}
+.btn:hover, .button:hover, .product-form__submit:hover {
+  background-color: ${branding.colors.primary} !important;
+  transform: translateY(-1px);
+}
+
+/* Price — red */
+.price, .price__regular, .price-item, .product__price {
+  color: ${branding.colors.primary} !important;
+  font-weight: 800 !important;
+}
+
+/* Product title */
+.product__title, h1.product-title {
+  color: ${branding.colors.accent} !important;
+  font-weight: 800 !important;
+}
+
+/* Animations */
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(24px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes pulse-badge {
+  0%, 100% { transform: scale(1); }
+  50%       { transform: scale(1.08); }
+}
+
+.shopify-section { animation: fadeInUp 0.6s ease forwards; }
+
+/* Sale badge */
+.badge--sale, [class*="sale"], .product-badge {
+  background-color: ${branding.colors.primary} !important;
+  color: #ffffff !important;
+  animation: pulse-badge 2s ease-in-out infinite;
+  border-radius: 4px;
+  font-weight: 700;
+  padding: 2px 8px;
+}
+
+/* Links */
+a { color: ${branding.colors.accent}; transition: color 0.2s ease; }
+a:hover { color: ${branding.colors.primary}; }
+
+/* Hero / banner sections */
+.hero, [class*="hero"], .banner, .slideshow {
+  background-color: ${branding.colors.accent} !important;
+}
+.hero h1, .hero h2, [class*="hero"] h1, [class*="hero"] h2,
+.banner h1, .banner h2 {
+  color: #ffffff !important;
+  font-weight: 800 !important;
+}
+.hero p, [class*="hero"] p, .banner p {
+  color: rgba(255,255,255,0.85) !important;
+}
+`;
 }

@@ -5,6 +5,7 @@ import {
   createProduct,
   enforceLocaleCTAs,
   uploadProductImages,
+  injectCSSIntoTheme,
 } from "../modules/shopify.js";
 
 const router: IRouter = Router();
@@ -21,16 +22,19 @@ const ApproveCloneBody = z.object({
   modifiedSettings: z.record(z.unknown()),
   productCopy: ProductCopySchema,
   imageUrls: z.array(z.string()).optional().default([]),
+  cssOverride: z.string().optional().default(""),
 });
 
 /**
  * POST /api/approve-clone
  *
- * Takes the approved staged payload and executes all Shopify writes:
- *  1. Push modified settings_data.json to theme
- *  2. Create the new product via Admin REST API
- *  3. Enforce Boss's Law CTAs in locales/en.default.json
- *  4. Upload competitor product images to the new product
+ * Executes all Shopify writes in parallel:
+ *  1. Push AI-rewritten settings_data.json
+ *  2. Create new product via Admin REST
+ *  3. Enforce Boss's Law CTAs in locale file
+ *  4. Inject CSS override into theme (asset + theme.liquid patch)
+ * Then sequentially:
+ *  5. Upload competitor product images to the new product
  */
 router.post(
   "/approve-clone",
@@ -44,33 +48,60 @@ router.post(
       return;
     }
 
-    const { targetShopifyUrl, themeId, modifiedSettings, productCopy, imageUrls } =
-      parsed.data;
+    const {
+      targetShopifyUrl,
+      themeId,
+      modifiedSettings,
+      productCopy,
+      imageUrls,
+      cssOverride,
+    } = parsed.data;
 
     req.log.info(
-      { targetShopifyUrl, themeId, imageCount: imageUrls.length },
-      "Approve-clone: executing Shopify writes (push settings + create product + locale CTAs + images)",
+      {
+        targetShopifyUrl,
+        themeId,
+        imageCount: imageUrls.length,
+        hasCssOverride: cssOverride.length > 0,
+      },
+      "Approve-clone: executing all Shopify writes",
     );
 
+    // ── Phase 1: All writes in parallel ────────────────────────────────────
     let pushResult;
     let createdProduct;
     let localeResult;
+    let cssResult: { cssAsset: string; themePatched: boolean } = {
+      cssAsset: "",
+      themePatched: false,
+    };
 
     try {
-      // Run settings push, product creation, and locale CTA enforcement in parallel
-      [pushResult, createdProduct, localeResult] = await Promise.all([
+      const tasks: [
+        ReturnType<typeof pushSettingsToShopify>,
+        ReturnType<typeof createProduct>,
+        ReturnType<typeof enforceLocaleCTAs>,
+        ReturnType<typeof injectCSSIntoTheme> | Promise<typeof cssResult>,
+      ] = [
         pushSettingsToShopify(targetShopifyUrl, themeId, modifiedSettings),
         createProduct(targetShopifyUrl, productCopy),
         enforceLocaleCTAs(targetShopifyUrl, themeId),
-      ]);
+        cssOverride.length > 0
+          ? injectCSSIntoTheme(targetShopifyUrl, themeId, cssOverride)
+          : Promise.resolve(cssResult),
+      ];
+
+      [pushResult, createdProduct, localeResult, cssResult] =
+        await Promise.all(tasks);
 
       req.log.info(
         {
-          themeId,
           productId: createdProduct.id,
           productUrl: createdProduct.storefrontUrl,
+          cssAsset: cssResult.cssAsset,
+          themePatched: cssResult.themePatched,
         },
-        "Approve-clone: product created and theme pushed",
+        "Phase 1 complete: settings + product + locale + CSS",
       );
     } catch (err) {
       req.log.error({ err }, "Shopify write step failed");
@@ -82,12 +113,12 @@ router.post(
       return;
     }
 
-    // Upload images to the newly created product (non-blocking — don't fail the whole request)
+    // ── Phase 2: Upload images (non-fatal) ─────────────────────────────────
     let imagesResult = { uploaded: 0, failed: 0, imageUrls: [] as string[] };
     if (imageUrls.length > 0) {
       req.log.info(
         { productId: createdProduct.id, imageCount: imageUrls.length },
-        "Approve-clone: uploading product images",
+        "Phase 2: uploading product images",
       );
       try {
         imagesResult = await uploadProductImages(
@@ -97,7 +128,7 @@ router.post(
         );
         req.log.info(
           { uploaded: imagesResult.uploaded, failed: imagesResult.failed },
-          "Approve-clone: image upload complete",
+          "Phase 2 complete: images uploaded",
         );
       } catch (err) {
         req.log.warn({ err }, "Image upload failed (non-fatal)");
@@ -106,12 +137,17 @@ router.post(
 
     res.status(200).json({
       success: true,
-      message: "Clone pushed live to Shopify",
+      message: "Full clone pushed live to Shopify",
       result: {
         themeUpdate: {
           success: pushResult.success,
           themeId: pushResult.themeId,
           storeUrl: pushResult.storeUrl,
+        },
+        cssInjection: {
+          success: cssResult.themePatched,
+          cssAsset: cssResult.cssAsset,
+          themePatched: cssResult.themePatched,
         },
         product: {
           id: createdProduct.id,

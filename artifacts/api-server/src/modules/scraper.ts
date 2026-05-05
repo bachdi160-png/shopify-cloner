@@ -16,8 +16,14 @@ export interface ScrapedData {
     pricingInfo: string[];
     fullBodyHtml: string;
     allSections: Array<{ heading: string; body: string }>;
+    announcementBar: string;
+    crossSellHtml: string;
+    bundleItems: string[];
   };
   images: string[];
+  animationClasses: string[];
+  computedCSS: string;
+  pageStructure: string;
   storeName: string;
   sourceUrl: string;
 }
@@ -31,10 +37,12 @@ function normalizeHex(color: string): string {
   return "#000000";
 }
 
-/** Strip Shopify CDN size suffixes to get full-resolution image URL */
 function fullResUrl(src: string): string {
   return src
-    .replace(/_(pico|icon|thumb|small|compact|medium|large|grande|1024x1024|2048x2048|\d+x\d*)(\.[a-z]+)(\?.*)?$/i, "$2")
+    .replace(
+      /_(pico|icon|thumb|small|compact|medium|large|grande|1024x1024|2048x2048|\d+x\d*)(\.[a-z]+)(\?.*)?$/i,
+      "$2",
+    )
     .split("?")[0]!;
 }
 
@@ -70,7 +78,7 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
 
     await page.goto(url, { waitUntil: "networkidle2", timeout: 45000 });
 
-    // Scroll to trigger lazy-loaded images
+    // Scroll to trigger lazy-loaded images and animations
     await page.evaluate(async () => {
       await new Promise<void>((resolve) => {
         let totalHeight = 0;
@@ -86,21 +94,30 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
       });
     });
 
-    await new Promise((r) => setTimeout(r, 1500));
+    await new Promise((r) => setTimeout(r, 2000));
+
+    // Scroll back to top
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await new Promise((r) => setTimeout(r, 500));
 
     const data = await page.evaluate(() => {
-      // ── JSON-LD extraction (most reliable on Shopify stores) ──────────────
+      // ── JSON-LD ────────────────────────────────────────────────────────────
       let jsonLdImages: string[] = [];
       let jsonLdDescription = "";
       let jsonLdName = "";
       let jsonLdPrice = "";
 
       const ldScripts = Array.from(
-        document.querySelectorAll<HTMLScriptElement>('script[type="application/ld+json"]'),
+        document.querySelectorAll<HTMLScriptElement>(
+          'script[type="application/ld+json"]',
+        ),
       );
       for (const s of ldScripts) {
         try {
-          const obj = JSON.parse(s.textContent || "{}") as Record<string, unknown>;
+          const obj = JSON.parse(s.textContent || "{}") as Record<
+            string,
+            unknown
+          >;
           const target =
             obj["@type"] === "Product"
               ? obj
@@ -119,22 +136,20 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
               jsonLdImages = [imgs];
             }
             const offers = target["offers"] as Record<string, unknown> | undefined;
-            if (offers) {
-              jsonLdPrice = String(offers["price"] || "");
-            }
+            if (offers) jsonLdPrice = String(offers["price"] || "");
             break;
           }
         } catch {}
       }
 
-      // ── Product gallery images ────────────────────────────────────────────
+      // ── Product gallery images ─────────────────────────────────────────────
+      const imageSet = new Set<string>(jsonLdImages);
       const gallerySelectors = [
         ".product__media img",
         ".product-media img",
         ".product-gallery img",
         ".product__images img",
         "[class*='product'] img",
-        ".product img",
         ".swiper-slide img",
         ".slick-slide img",
         "[class*='gallery'] img",
@@ -143,7 +158,6 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
         "img",
       ];
 
-      const imageSet = new Set<string>(jsonLdImages);
       for (const sel of gallerySelectors) {
         const imgs = Array.from(document.querySelectorAll<HTMLImageElement>(sel));
         for (const img of imgs) {
@@ -154,18 +168,13 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
             img.getAttribute("data-lazy") || "",
             img.getAttribute("data-zoom-image") || "",
           ];
-          // Also parse srcset for largest image
           const srcset = img.srcset || img.getAttribute("data-srcset") || "";
           if (srcset) {
             const largest = srcset
               .split(",")
               .map((s) => s.trim().split(/\s+/))
               .filter((p) => p[0])
-              .sort((a, b) => {
-                const wa = parseInt(a[1] || "0");
-                const wb = parseInt(b[1] || "0");
-                return wb - wa;
-              })[0];
+              .sort((a, b) => parseInt(b[1] || "0") - parseInt(a[1] || "0"))[0];
             if (largest?.[0]) srcs.push(largest[0]);
           }
           for (const s of srcs) {
@@ -174,10 +183,10 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
             }
           }
         }
-        if (imageSet.size >= 8) break;
+        if (imageSet.size >= 10) break;
       }
 
-      // ── Full product description HTML ─────────────────────────────────────
+      // ── Full product description HTML ──────────────────────────────────────
       const descSelectors = [
         ".product__description",
         ".product-description",
@@ -198,9 +207,31 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
         }
       }
 
-      // ── Sections: heading + body pairs ───────────────────────────────────
+      // ── Announcement bar ───────────────────────────────────────────────────
+      const announcementBar =
+        document.querySelector<HTMLElement>(
+          ".announcement-bar, .announcement-bar__message, [class*='announcement'], [class*='banner-top'], .marquee",
+        )?.textContent?.trim() || "";
+
+      // ── Cross-sell / upsell sections ───────────────────────────────────────
+      const crossSellEl = document.querySelector<HTMLElement>(
+        "[class*='cross-sell'], [class*='upsell'], [class*='related'], [class*='bundle'], [class*='frequently'], [id*='bundle'], [id*='upsell']",
+      );
+      const crossSellHtml = crossSellEl?.innerHTML?.slice(0, 3000) || "";
+
+      // ── Bundle items ───────────────────────────────────────────────────────
+      const bundleItems: string[] = [];
+      const listItems = Array.from(document.querySelectorAll<HTMLElement>("ul li, ol li"));
+      for (const li of listItems) {
+        const text = li.textContent?.trim() || "";
+        if (text.length > 10 && text.length < 200) {
+          bundleItems.push(text);
+        }
+      }
+
+      // ── Sections ───────────────────────────────────────────────────────────
       const allSections: Array<{ heading: string; body: string }> = [];
-      const headings = Array.from(document.querySelectorAll("h2, h3, h4")).slice(0, 20);
+      const headings = Array.from(document.querySelectorAll("h2, h3, h4")).slice(0, 25);
       for (const h of headings) {
         const heading = h.textContent?.trim() || "";
         if (!heading || heading.length > 200) continue;
@@ -215,10 +246,64 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
         }
       }
 
-      // ── Colors ────────────────────────────────────────────────────────────
-      const style = getComputedStyle(document.documentElement);
-      const cssVarColor = (name: string) =>
-        style.getPropertyValue(name).trim() || "";
+      // ── Animation class detection ──────────────────────────────────────────
+      const animationSet = new Set<string>();
+      const allEls = Array.from(document.querySelectorAll("[class]")).slice(0, 500);
+      for (const el of allEls) {
+        const classes = el.className.toString().split(/\s+/);
+        for (const cls of classes) {
+          if (
+            /anim|fade|slide|scroll|reveal|appear|motion|transition|wow|aos|gsap/i.test(cls)
+          ) {
+            animationSet.add(cls);
+          }
+        }
+      }
+
+      // ── Page structure (top-level sections) ───────────────────────────────
+      const pageStructure = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          "section, .shopify-section, [class*='section'], [id*='section']",
+        ),
+      )
+        .slice(0, 15)
+        .map((el) => {
+          const tag = el.tagName;
+          const cls = el.className.toString().slice(0, 60);
+          const id = el.id.slice(0, 40);
+          return `<${tag} class="${cls}" id="${id}">`;
+        })
+        .join("\n");
+
+      // ── Computed CSS snapshot ──────────────────────────────────────────────
+      // Get CSS custom properties from :root
+      const rootStyle = getComputedStyle(document.documentElement);
+      const cssVarNames = [
+        "--color-base-text",
+        "--color-base-background-1",
+        "--color-base-background-2",
+        "--color-base-accent-1",
+        "--color-base-accent-2",
+        "--color-base-solid-button-labels",
+        "--color-base-outline-button-labels",
+        "--font-body-family",
+        "--font-heading-family",
+        "--color-primary",
+        "--primary-color",
+        "--color-accent",
+        "--colors-primary",
+      ];
+      const cssVars = cssVarNames
+        .map((v) => {
+          const val = rootStyle.getPropertyValue(v).trim();
+          return val ? `${v}: ${val};` : null;
+        })
+        .filter(Boolean)
+        .join("\n");
+
+      // ── Colors ─────────────────────────────────────────────────────────────
+      const style = rootStyle;
+      const cssVarColor = (name: string) => style.getPropertyValue(name).trim() || "";
 
       const buttonColors = Array.from(
         document.querySelectorAll<HTMLElement>("button, .btn, [class*='button']"),
@@ -249,27 +334,25 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
         cssVarColor("--primary-color") ||
         cssVarColor("--brand-color") ||
         (buttonColors[0] ? rgbToHex(buttonColors[0]) : "") ||
-        "#1a1a1a";
+        "#DD1D1D";
 
       const secondaryColor =
         cssVarColor("--color-secondary") ||
         cssVarColor("--secondary-color") ||
         (linkColors[0] ? rgbToHex(linkColors[0]) : "") ||
-        "#4a4a4a";
+        "#E0F7FA";
 
       const bgColor =
         cssVarColor("--color-background") ||
-        cssVarColor("--background-color") ||
         rgbToHex(getComputedStyle(document.body).backgroundColor) ||
         "#ffffff";
 
       const textColor =
         cssVarColor("--color-text") ||
-        cssVarColor("--text-color") ||
         rgbToHex(getComputedStyle(document.body).color) ||
-        "#1a1a1a";
+        "#2A2A2A";
 
-      // ── Copy ──────────────────────────────────────────────────────────────
+      // ── Copy ───────────────────────────────────────────────────────────────
       const h1 = document.querySelector("h1");
       const heroHeadline = jsonLdName || h1?.textContent?.trim() || "";
 
@@ -326,15 +409,20 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
         pricingInfo,
         fullBodyHtml,
         allSections,
+        announcementBar,
+        crossSellHtml,
+        bundleItems: bundleItems.slice(0, 30),
         storeName,
         images: Array.from(imageSet).slice(0, 20),
+        animationClasses: Array.from(animationSet),
+        computedCSS: cssVars,
+        pageStructure,
       };
     });
 
-    // Normalize image URLs to full-resolution
     const normalizedImages = data.images
       .map(fullResUrl)
-      .filter((u, i, arr) => arr.indexOf(u) === i) // deduplicate
+      .filter((u, i, arr) => arr.indexOf(u) === i)
       .slice(0, 15);
 
     return {
@@ -353,8 +441,14 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
         pricingInfo: data.pricingInfo,
         fullBodyHtml: data.fullBodyHtml,
         allSections: data.allSections,
+        announcementBar: data.announcementBar,
+        crossSellHtml: data.crossSellHtml,
+        bundleItems: data.bundleItems,
       },
       images: normalizedImages,
+      animationClasses: data.animationClasses,
+      computedCSS: data.computedCSS,
+      pageStructure: data.pageStructure,
       storeName: data.storeName,
       sourceUrl: url,
     };

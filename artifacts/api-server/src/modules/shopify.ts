@@ -36,7 +36,24 @@ function storeHost(storeUrl: string): string {
   return storeUrl.replace(/^https?:\/\//, "").replace(/\/$/, "");
 }
 
-// ── Settings pull / push ──────────────────────────────────────────────────────
+function shopifyAdminFetch(
+  host: string,
+  path: string,
+  options: RequestInit = {},
+): Promise<Response> {
+  const token = process.env["SHOPIFY_ACCESS_TOKEN"];
+  if (!token) throw new Error("SHOPIFY_ACCESS_TOKEN is not set");
+  return fetch(`https://${host}/admin/api/2024-01${path}`, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Shopify-Access-Token": token,
+      ...(options.headers as Record<string, string> | undefined),
+    },
+  });
+}
+
+// ── Settings pull / push (via Shopify CLI) ────────────────────────────────────
 
 export async function pullSettingsFromShopify(
   storeUrl: string,
@@ -53,17 +70,11 @@ export async function pullSettingsFromShopify(
     const output = await runCommand(
       "npx",
       [
-        "shopify",
-        "theme",
-        "pull",
-        "--store",
-        host,
-        "--theme",
-        themeId,
-        "--only",
-        "config/settings_data.json",
-        "--path",
-        tmpThemeDir,
+        "shopify", "theme", "pull",
+        "--store", host,
+        "--theme", themeId,
+        "--only", "config/settings_data.json",
+        "--path", tmpThemeDir,
         "--no-color",
       ],
       { cwd: tmpThemeDir },
@@ -79,7 +90,6 @@ export async function pullSettingsFromShopify(
       );
     }
 
-    // Shopify prepends a /* ... */ comment block before the JSON — strip it
     const strippedJson = settingsJson
       .replace(/^\/\*[\s\S]*?\*\/\s*/m, "")
       .trim();
@@ -89,7 +99,7 @@ export async function pullSettingsFromShopify(
       settings = JSON.parse(strippedJson) as Record<string, unknown>;
     } catch {
       throw new Error(
-        `Pulled settings_data.json is not valid JSON after stripping comments: ${strippedJson.slice(0, 300)}`,
+        `Pulled settings_data.json is not valid JSON: ${strippedJson.slice(0, 300)}`,
       );
     }
 
@@ -120,17 +130,11 @@ export async function pushSettingsToShopify(
     const output = await runCommand(
       "npx",
       [
-        "shopify",
-        "theme",
-        "push",
-        "--store",
-        host,
-        "--theme",
-        themeId,
-        "--only",
-        "config/settings_data.json",
-        "--path",
-        tmpThemeDir,
+        "shopify", "theme", "push",
+        "--store", host,
+        "--theme", themeId,
+        "--only", "config/settings_data.json",
+        "--path", tmpThemeDir,
         "--no-color",
       ],
       { cwd: tmpThemeDir },
@@ -140,6 +144,126 @@ export async function pushSettingsToShopify(
   } finally {
     await rm(tmpThemeDir, { recursive: true, force: true });
   }
+}
+
+// ── Theme asset pull / push via Admin REST API ────────────────────────────────
+
+export async function pullThemeAsset(
+  storeUrl: string,
+  themeId: string,
+  assetKey: string,
+): Promise<string> {
+  const host = storeHost(storeUrl);
+  const encoded = encodeURIComponent(assetKey);
+  const res = await shopifyAdminFetch(
+    host,
+    `/themes/${themeId}/assets.json?asset[key]=${encoded}`,
+    { method: "GET" },
+  );
+
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(
+      `Failed to pull theme asset '${assetKey}': HTTP ${res.status} — ${body.slice(0, 200)}`,
+    );
+  }
+
+  const json = (await res.json()) as { asset: { value?: string; attachment?: string } };
+  return json.asset.value ?? Buffer.from(json.asset.attachment ?? "", "base64").toString("utf-8");
+}
+
+export async function pushThemeAsset(
+  storeUrl: string,
+  themeId: string,
+  assetKey: string,
+  content: string,
+): Promise<void> {
+  const host = storeHost(storeUrl);
+  const res = await shopifyAdminFetch(
+    host,
+    `/themes/${themeId}/assets.json`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ asset: { key: assetKey, value: content } }),
+    },
+  );
+
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(
+      `Failed to push theme asset '${assetKey}': HTTP ${res.status} — ${body.slice(0, 200)}`,
+    );
+  }
+}
+
+// ── Full CSS injection into theme ─────────────────────────────────────────────
+
+/**
+ * Pushes a clone-override.css file into the theme's assets and ensures
+ * theme.liquid references it so it loads on every page.
+ */
+export async function injectCSSIntoTheme(
+  storeUrl: string,
+  themeId: string,
+  cssContent: string,
+): Promise<{ cssAsset: string; themePatched: boolean }> {
+  const CSS_KEY = "assets/clone-override.css";
+  const LIQUID_KEY = "layout/theme.liquid";
+  const LINK_TAG = `{{ 'clone-override.css' | asset_url | stylesheet_tag }}`;
+
+  // 1. Push the CSS asset
+  await pushThemeAsset(storeUrl, themeId, CSS_KEY, cssContent);
+
+  // 2. Patch theme.liquid to load it
+  let themePatched = false;
+  try {
+    let themeLiquid = await pullThemeAsset(storeUrl, themeId, LIQUID_KEY);
+
+    if (!themeLiquid.includes("clone-override.css")) {
+      // Inject right before </head>
+      themeLiquid = themeLiquid.replace(
+        /(<\/head>)/i,
+        `  ${LINK_TAG}\n$1`,
+      );
+      await pushThemeAsset(storeUrl, themeId, LIQUID_KEY, themeLiquid);
+      themePatched = true;
+    } else {
+      // Already injected — just refresh the CSS file (already done above)
+      themePatched = true;
+    }
+  } catch {
+    // Non-fatal: CSS file is pushed; theme.liquid patch failed
+    themePatched = false;
+  }
+
+  return { cssAsset: CSS_KEY, themePatched };
+}
+
+// ── Pull base CSS for analysis ────────────────────────────────────────────────
+
+export async function pullBaseCss(
+  storeUrl: string,
+  themeId: string,
+): Promise<string> {
+  // Try common Shopify theme CSS asset names
+  const candidates = [
+    "assets/base.css",
+    "assets/theme.css",
+    "assets/application.css",
+    "assets/global.css",
+    "assets/main.css",
+  ];
+
+  for (const key of candidates) {
+    try {
+      const css = await pullThemeAsset(storeUrl, themeId, key);
+      if (css && css.length > 100) return css;
+    } catch {
+      continue;
+    }
+  }
+
+  return "";
 }
 
 // ── Locale CTA enforcement ────────────────────────────────────────────────────
@@ -161,17 +285,11 @@ export async function enforceLocaleCTAs(
     await runCommand(
       "npx",
       [
-        "shopify",
-        "theme",
-        "pull",
-        "--store",
-        host,
-        "--theme",
-        themeId,
-        "--only",
-        "locales/en.default.json",
-        "--path",
-        tmpThemeDir,
+        "shopify", "theme", "pull",
+        "--store", host,
+        "--theme", themeId,
+        "--only", "locales/en.default.json",
+        "--path", tmpThemeDir,
         "--no-color",
       ],
       { cwd: tmpThemeDir },
@@ -182,9 +300,7 @@ export async function enforceLocaleCTAs(
     try {
       localeRaw = await readFile(localePath, "utf-8");
     } catch {
-      throw new Error(
-        "shopify theme pull succeeded but locales/en.default.json was not written",
-      );
+      throw new Error("locales/en.default.json was not written by CLI pull");
     }
 
     const stripped = localeRaw.replace(/^\/\*[\s\S]*?\*\/\s*/m, "").trim();
@@ -193,9 +309,7 @@ export async function enforceLocaleCTAs(
     try {
       locale = JSON.parse(stripped) as Record<string, unknown>;
     } catch {
-      throw new Error(
-        `locales/en.default.json is not valid JSON after stripping comments: ${stripped.slice(0, 300)}`,
-      );
+      throw new Error(`locales/en.default.json invalid JSON: ${stripped.slice(0, 300)}`);
     }
 
     const products = locale["products"] as Record<string, unknown> | undefined;
@@ -205,17 +319,11 @@ export async function enforceLocaleCTAs(
         product["add_to_cart"] = BOSS_LAW_CTA;
         product["buy_it_now"] = BOSS_LAW_CTA;
       } else {
-        products["product"] = {
-          add_to_cart: BOSS_LAW_CTA,
-          buy_it_now: BOSS_LAW_CTA,
-        };
+        products["product"] = { add_to_cart: BOSS_LAW_CTA, buy_it_now: BOSS_LAW_CTA };
       }
     } else {
       locale["products"] = {
-        product: {
-          add_to_cart: BOSS_LAW_CTA,
-          buy_it_now: BOSS_LAW_CTA,
-        },
+        product: { add_to_cart: BOSS_LAW_CTA, buy_it_now: BOSS_LAW_CTA },
       };
     }
 
@@ -224,17 +332,11 @@ export async function enforceLocaleCTAs(
     const output = await runCommand(
       "npx",
       [
-        "shopify",
-        "theme",
-        "push",
-        "--store",
-        host,
-        "--theme",
-        themeId,
-        "--only",
-        "locales/en.default.json",
-        "--path",
-        tmpThemeDir,
+        "shopify", "theme", "push",
+        "--store", host,
+        "--theme", themeId,
+        "--only", "locales/en.default.json",
+        "--path", tmpThemeDir,
         "--no-color",
       ],
       { cwd: tmpThemeDir },
@@ -250,65 +352,35 @@ export async function enforceLocaleCTAs(
 
 export async function createProduct(
   storeUrl: string,
-  product: {
-    title: string;
-    body_html: string;
-    price: string;
-  },
+  product: { title: string; body_html: string; price: string },
 ): Promise<CreateProductResult> {
   const host = storeHost(storeUrl);
-  const token = process.env["SHOPIFY_ACCESS_TOKEN"];
 
-  if (!token) {
-    throw new Error(
-      "SHOPIFY_ACCESS_TOKEN env var is not set. " +
-        "Create a Custom App in your Shopify Admin → Apps → Develop apps, " +
-        "grant 'write_products' scope, and add the Admin API access token as SHOPIFY_ACCESS_TOKEN.",
-    );
-  }
-
-  const url = `https://${host}/admin/api/2024-01/products.json`;
-
-  const res = await fetch(url, {
+  const res = await shopifyAdminFetch(host, "/products.json", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Shopify-Access-Token": token,
-    },
     body: JSON.stringify({
       product: {
         title: product.title,
         body_html: product.body_html,
         status: "active",
-        variants: [
-          {
-            price: product.price,
-            inventory_management: null,
-          },
-        ],
+        variants: [{ price: product.price, inventory_management: null }],
       },
     }),
   });
 
   const body = await res.text();
-
   if (!res.ok) {
-    throw new Error(
-      `Shopify Admin API returned HTTP ${res.status} for product creation: ${body.slice(0, 400)}`,
-    );
+    throw new Error(`Shopify Admin API HTTP ${res.status} for product creation: ${body.slice(0, 400)}`);
   }
 
   let json: { product: { id: number; title: string; handle: string } };
   try {
     json = JSON.parse(body) as typeof json;
   } catch {
-    throw new Error(
-      `Shopify Admin API returned non-JSON for product creation: ${body.slice(0, 300)}`,
-    );
+    throw new Error(`Shopify Admin API non-JSON response: ${body.slice(0, 300)}`);
   }
 
   const { id, title, handle } = json.product;
-
   return {
     id: String(id),
     title,
@@ -320,45 +392,24 @@ export async function createProduct(
 
 // ── Product image upload via Admin REST API ───────────────────────────────────
 
-/**
- * Uploads competitor images to a Shopify product by passing URLs.
- * Shopify fetches the images from source URLs and hosts them on its CDN.
- * Requires SHOPIFY_ACCESS_TOKEN with write_products scope.
- */
 export async function uploadProductImages(
   storeUrl: string,
   productId: string,
   imageUrls: string[],
 ): Promise<UploadImagesResult> {
   const host = storeHost(storeUrl);
-  const token = process.env["SHOPIFY_ACCESS_TOKEN"];
-
-  if (!token) {
-    throw new Error("SHOPIFY_ACCESS_TOKEN is not set");
-  }
-
-  const uploadUrl = `https://${host}/admin/api/2024-01/products/${productId}/images.json`;
+  const uploadUrl = `/products/${productId}/images.json`;
 
   let uploaded = 0;
   let failed = 0;
   const successUrls: string[] = [];
 
-  // Upload images sequentially to avoid rate limits (250ms gap)
   for (let i = 0; i < imageUrls.length; i++) {
     const src = imageUrls[i]!;
     try {
-      const res = await fetch(uploadUrl, {
+      const res = await shopifyAdminFetch(host, uploadUrl, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Shopify-Access-Token": token,
-        },
-        body: JSON.stringify({
-          image: {
-            src,
-            position: i + 1,
-          },
-        }),
+        body: JSON.stringify({ image: { src, position: i + 1 } }),
       });
 
       if (res.ok) {
@@ -366,16 +417,13 @@ export async function uploadProductImages(
         successUrls.push(data.image.src);
         uploaded++;
       } else {
-        const errBody = await res.text();
-        // Skip silently — competitor CDNs often block hotlinking
-        void errBody;
+        await res.text();
         failed++;
       }
     } catch {
       failed++;
     }
 
-    // Rate-limit gap
     if (i < imageUrls.length - 1) {
       await new Promise((r) => setTimeout(r, 300));
     }
@@ -394,33 +442,21 @@ function runCommand(
   return new Promise((resolve, reject) => {
     const proc = spawn(bin, args, {
       cwd: opts.cwd,
-      env: {
-        ...process.env,
-        SHOPIFY_CLI_NO_ANALYTICS: "1",
-        CI: "1",
-      },
+      env: { ...process.env, SHOPIFY_CLI_NO_ANALYTICS: "1", CI: "1" },
       stdio: ["ignore", "pipe", "pipe"],
     });
 
     let stdout = "";
     let stderr = "";
 
-    proc.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString();
-    });
-    proc.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
+    proc.stdout.on("data", (chunk: Buffer) => { stdout += chunk.toString(); });
+    proc.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
 
     proc.on("close", (code) => {
       if (code === 0) {
         resolve(stdout + stderr);
       } else {
-        reject(
-          new Error(
-            `shopify CLI exited with code ${code}.\n${stderr || stdout}`,
-          ),
-        );
+        reject(new Error(`shopify CLI exited with code ${code}.\n${stderr || stdout}`));
       }
     });
 
