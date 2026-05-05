@@ -208,10 +208,16 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
       }
 
       // ── Announcement bar ───────────────────────────────────────────────────
-      const announcementBar =
-        document.querySelector<HTMLElement>(
-          ".announcement-bar, .announcement-bar__message, [class*='announcement'], [class*='banner-top'], .marquee",
-        )?.textContent?.trim() || "";
+      const announcementEl = document.querySelector<HTMLElement>(
+        ".announcement-bar, .announcement-bar__message, [class*='announcement'], [class*='banner-top'], .marquee",
+      );
+      // Clone and strip scripts/styles before extracting text
+      let announcementBar = "";
+      if (announcementEl) {
+        const clone = announcementEl.cloneNode(true) as HTMLElement;
+        clone.querySelectorAll("script, style, noscript").forEach((el) => el.remove());
+        announcementBar = (clone.innerText || clone.textContent || "").replace(/\s+/g, " ").trim().slice(0, 200);
+      }
 
       // ── Cross-sell / upsell sections ───────────────────────────────────────
       const crossSellEl = document.querySelector<HTMLElement>(
