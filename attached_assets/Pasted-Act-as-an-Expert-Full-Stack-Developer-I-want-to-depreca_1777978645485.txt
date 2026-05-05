@@ -1,0 +1,30 @@
+Act as an Expert Full-Stack Developer. I want to deprecate the CLI bash script ('scripts/test-pipeline.sh') and upgrade my system to a modern Web App Dashboard with an "Approval/Staging" workflow.
+
+The user should never use the terminal. Everything must be done via a beautiful Web UI.
+
+Here is the exact requirement:
+
+1. Frontend UI (Dashboard update):
+   - Create a clean, modern input section where I can paste a "Competitor Product URL" and click a button saying "Analyze & Generate Clone".
+   - Introduce a "Staging/Preview Area". After the AI finishes generating the assets, DO NOT push to Shopify yet. Instead, display a visual summary in the UI:
+     * Show the extracted Color Palette (as color circles).
+     * Show the AI-generated Product Title & Price.
+     * Show a preview of the AI-generated HTML Description.
+     * Show a confirmation that the translation locale string exactly contains: "instant Donwload pdf".
+   - Add two big action buttons at the bottom of the preview: 
+     ✅ "Approve & Push Live to Shopify"
+     ❌ "Deny & Discard"
+
+2. Backend Architecture (Split the Pipeline):
+   - Break the existing 6-step pipeline into TWO distinct REST API endpoints.
+   - Endpoint 1: `POST /api/stage-clone`
+     * Input: Competitor URL.
+     * Action: Runs Puppeteer scraping, extracts data, and calls Gemini AI to generate the 'settings_data.json', the Product data, and the locale data.
+     * Output: Returns the generated JSON payload back to the frontend for preview. It MUST NOT touch the Shopify Admin API yet.
+   
+   - Endpoint 2: `POST /api/approve-clone`
+     * Input: The approved JSON payload from the frontend.
+     * Action: Executes the Shopify Admin API calls (Pushes 'settings_data.json' to the theme, Creates the Product, and updates 'locales/en.default.json').
+     * Output: Returns the final Shopify Storefront URL of the created product.
+
+Make sure the UI has loading states (spinners) while the AI is thinking, and toast notifications for Success/Error. Provide the full code for the frontend (HTML/CSS/JS) and the updated Express backend.
