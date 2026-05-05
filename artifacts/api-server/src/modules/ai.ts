@@ -189,27 +189,70 @@ No markdown fences. Raw JSON only.`;
     config: { maxOutputTokens: 8192 },
   });
 
-  const text = (response.text ?? "")
+  const raw = (response.text ?? "")
     .trim()
     .replace(/^```json\s*/i, "")
     .replace(/^```\s*/i, "")
     .replace(/\s*```$/i, "")
     .trim();
 
-  let parsed: ProductCopy;
+  let parsed: ProductCopy | null = null;
+
+  // ── Attempt 1: standard JSON.parse ──────────────────────────────────────────
   try {
-    parsed = JSON.parse(text) as ProductCopy;
+    parsed = JSON.parse(raw) as ProductCopy;
   } catch {
+    // Attempt 2: the JSON was truncated — recover each field with regex
+    try {
+      const titleMatch = raw.match(/"title"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+      const priceMatch = raw.match(/"price"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+
+      // body_html may be HTML-entity encoded or have a truncated closing quote —
+      // grab everything between the first " after "body_html": and the last " before "price"
+      const bodyMatch = raw.match(/"body_html"\s*:\s*"([\s\S]*?)"\s*(?:,|\})/);
+      // fallback: grab from opening quote to end of string
+      const bodyFallbackMatch = raw.match(/"body_html"\s*:\s*"([\s\S]+)/);
+
+      const title = titleMatch?.[1] ?? "";
+      const price = priceMatch?.[1] ?? "27.00";
+      let body = bodyMatch?.[1] ?? bodyFallbackMatch?.[1] ?? "";
+
+      // Unescape JSON escape sequences
+      body = body
+        .replace(/\\n/g, "\n")
+        .replace(/\\t/g, "\t")
+        .replace(/\\"/g, '"')
+        .replace(/\\\\/g, "\\");
+
+      // Decode HTML entities so tags render properly in Shopify
+      body = body
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&amp;/g, "&")
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'");
+
+      if (title && body.length > 50) {
+        parsed = { title, body_html: body, price };
+      }
+    } catch {
+      // ignore — will throw below
+    }
+  }
+
+  if (!parsed || !parsed.title || !parsed.body_html) {
     throw new Error(
-      `Gemini invalid JSON for product copy. Raw: ${text.slice(0, 400)}`,
+      `Gemini product copy could not be parsed. Raw (first 400): ${raw.slice(0, 400)}`,
     );
   }
 
-  if (!parsed.title || !parsed.body_html || !parsed.price) {
-    throw new Error(
-      `Gemini product copy missing fields. Got: ${JSON.stringify(parsed).slice(0, 300)}`,
-    );
-  }
+  // Decode HTML entities on a clean parse too (Gemini sometimes encodes them)
+  parsed.body_html = parsed.body_html
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
 
   return parsed;
 }
