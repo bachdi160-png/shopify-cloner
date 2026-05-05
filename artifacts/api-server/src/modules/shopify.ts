@@ -294,6 +294,91 @@ export async function injectCSSIntoTheme(
   return { cssAsset: "assets/clone-override.css", themePatched };
 }
 
+// ── Bulk theme file push via CLI ─────────────────────────────────────────────
+
+/**
+ * Writes all files into a tmp theme directory and pushes them to Shopify in
+ * one CLI call. The keys in `files` are relative theme paths
+ * (e.g. "layout/theme.liquid", "sections/clone-hero.liquid").
+ */
+export async function pushThemeFiles(
+  storeUrl: string,
+  themeId: string,
+  files: Record<string, string>,
+): Promise<{ pushed: string[]; failed: string[] }> {
+  const host = storeHost(storeUrl);
+  const tmpId = randomBytes(8).toString("hex");
+  const tmpDir = join(tmpdir(), `shopify-theme-${tmpId}`);
+
+  const pushed: string[] = [];
+  const failed: string[] = [];
+
+  try {
+    // Write all files
+    for (const [relPath, content] of Object.entries(files)) {
+      const fullPath = join(tmpDir, relPath);
+      await mkdir(join(fullPath, ".."), { recursive: true });
+      await writeFile(fullPath, content, "utf-8");
+    }
+
+    // Build --only flags
+    const onlyFlags = Object.keys(files).flatMap((p) => ["--only", p]);
+
+    await runCommand(
+      "npx",
+      [
+        "shopify", "theme", "push",
+        "--store", host,
+        "--theme", themeId,
+        "--path", tmpDir,
+        "--no-color",
+        ...onlyFlags,
+      ],
+      { cwd: tmpDir },
+    );
+
+    pushed.push(...Object.keys(files));
+  } catch (err) {
+    // Try file-by-file as fallback
+    for (const [relPath, content] of Object.entries(files)) {
+      const singleTmpId = randomBytes(8).toString("hex");
+      const singleDir = join(tmpdir(), `shopify-file-${singleTmpId}`);
+      try {
+        const fullPath = join(singleDir, relPath);
+        await mkdir(join(fullPath, ".."), { recursive: true });
+        await writeFile(fullPath, content, "utf-8");
+        await runCommand(
+          "npx",
+          [
+            "shopify", "theme", "push",
+            "--store", host,
+            "--theme", themeId,
+            "--only", relPath,
+            "--path", singleDir,
+            "--no-color",
+          ],
+          { cwd: singleDir },
+        );
+        pushed.push(relPath);
+      } catch {
+        failed.push(relPath);
+      } finally {
+        await rm(singleDir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+
+    if (pushed.length === 0) {
+      throw new Error(
+        `pushThemeFiles: all ${Object.keys(files).length} files failed. Original error: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+
+  return { pushed, failed };
+}
+
 // ── Announcement bar text injection ──────────────────────────────────────────
 
 /**

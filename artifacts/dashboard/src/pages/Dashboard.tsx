@@ -1,63 +1,51 @@
 import { useState, useRef } from "react";
 
-// ── Types ────────────────────────────────────────────────────────────────────
+// ── Types ─────────────────────────────────────────────────────────────────────
 
-interface ScrapedColors {
-  primary: string;
-  secondary: string;
-  background: string;
-  text: string;
+interface ScrapeInfo {
+  storeName: string;
+  homeUrl: string;
+  colors: { primary: string; secondary: string; background: string; text: string };
+  fonts: string[];
+  navLinks: Array<{ text: string; href: string }>;
+  announcement: string;
+  homeImages: string[];
+  productImages: string[];
+  allImages: string[];
+  productTitle: string;
+  productPrice: string;
+  originalPrice: string;
+  bundleItems: string[];
+  homeSections: Array<{ heading: string }>;
 }
 
-interface ProductCopy {
-  title: string;
-  body_html: string;
-  price: string;
-}
-
-interface StagedPayload {
-  competitorUrl: string;
+interface StagedDeepClone {
+  productUrl: string;
+  homeUrl: string;
   targetShopifyUrl: string;
   themeId: string;
-  scrapedData: {
-    storeName: string;
-    colors: ScrapedColors;
-    images: string[];
-    animationClasses: string[];
-    pageStructure: string;
-    copy: {
-      heroHeadline: string;
-      heroSubheadline: string;
-      subHeadlines: string[];
-      allSections: Array<{ heading: string; body: string }>;
-      announcementBar: string;
-      bundleItems: string[];
-    };
-  };
-  productCopy: ProductCopy;
-  modifiedSettings: Record<string, unknown>;
-  cssOverride: string;
-  imageUrls: string[];
-  localeCTAs: Record<string, string>;
+  storeName: string;
+  scrape: ScrapeInfo;
+  themeFiles: Record<string, string>;
+  themeFilesFullSize: Record<string, number>;
+  _fullThemeFiles: Record<string, string>;
 }
 
 interface ApproveResult {
+  theme: { pushed: string[]; failed: string[]; fileCount: number };
   product: { title: string; adminUrl: string; storefrontUrl: string };
-  themeUpdate: { success: boolean };
-  cssInjection: { success: boolean; cssAsset: string; themePatched: boolean };
-  localeCTAs: { success: boolean };
   images: { uploaded: number; failed: number };
+  localeCTAs: { success: boolean };
+  storeUrl: string;
+  homeUrl: string;
+  productUrl: string;
 }
 
-type Phase = "idle" | "analyzing" | "staged" | "approving" | "done" | "error";
+type Phase = "idle" | "scanning" | "staged" | "approving" | "done" | "error";
 
-// ── Toast ────────────────────────────────────────────────────────────────────
+// ── Toast ─────────────────────────────────────────────────────────────────────
 
-interface ToastItem {
-  id: number;
-  message: string;
-  type: "success" | "error" | "info";
-}
+interface ToastItem { id: number; message: string; type: "success" | "error" | "info" }
 
 function useToast() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -65,7 +53,7 @@ function useToast() {
   const push = (message: string, type: ToastItem["type"] = "info") => {
     const id = ++counter.current;
     setToasts((t) => [...t, { id, message, type }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 5000);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 6000);
   };
   return { toasts, push };
 }
@@ -74,54 +62,25 @@ function ToastContainer({ toasts }: { toasts: ToastItem[] }) {
   return (
     <div className="fixed bottom-6 right-6 z-50 flex flex-col gap-2">
       {toasts.map((t) => (
-        <div
-          key={t.id}
-          className={`fade-in flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium shadow-xl border ${
-            t.type === "success"
-              ? "bg-emerald-900/90 border-emerald-700 text-emerald-100"
-              : t.type === "error"
-              ? "bg-red-900/90 border-red-700 text-red-100"
-              : "bg-blue-900/90 border-blue-700 text-blue-100"
-          }`}
-        >
-          <span>{t.type === "success" ? "✅" : t.type === "error" ? "❌" : "ℹ️"}</span>
-          {t.message}
+        <div key={t.id} className={`flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium shadow-xl border ${
+          t.type === "success" ? "bg-emerald-900/90 border-emerald-700 text-emerald-100"
+          : t.type === "error" ? "bg-red-900/90 border-red-700 text-red-100"
+          : "bg-blue-900/90 border-blue-700 text-blue-100"}`}>
+          {t.type === "success" ? "✅" : t.type === "error" ? "❌" : "ℹ️"} {t.message}
         </div>
       ))}
     </div>
   );
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-function ColorSwatch({ hex, label }: { hex: string; label: string }) {
-  return (
-    <div className="flex flex-col items-center gap-1.5">
-      <div
-        className="w-12 h-12 rounded-full border-2 border-white/10 shadow-md"
-        style={{ backgroundColor: hex }}
-      />
-      <span className="text-xs text-muted-foreground font-mono">{hex}</span>
-      <span className="text-xs text-muted-foreground capitalize">{label}</span>
-    </div>
-  );
-}
+// ── UI Components ─────────────────────────────────────────────────────────────
 
 function Spinner({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
-  const sz =
-    size === "sm" ? "w-4 h-4 border-2" : size === "lg" ? "w-8 h-8 border-[3px]" : "w-5 h-5 border-2";
+  const sz = size === "sm" ? "w-4 h-4 border-2" : size === "lg" ? "w-8 h-8 border-[3px]" : "w-5 h-5 border-2";
   return <div className={`${sz} rounded-full border-border border-t-primary animate-spin inline-block`} />;
 }
 
-function Card({
-  title,
-  badge,
-  children,
-}: {
-  title: string;
-  badge?: React.ReactNode;
-  children: React.ReactNode;
-}) {
+function Card({ title, badge, children }: { title: string; badge?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="bg-card border border-border rounded-xl p-5">
       <div className="flex items-center justify-between mb-4">
@@ -133,153 +92,150 @@ function Card({
   );
 }
 
-// ── Image Gallery ─────────────────────────────────────────────────────────────
+function ColorSwatch({ hex, label }: { hex: string; label: string }) {
+  return (
+    <div className="flex flex-col items-center gap-1.5">
+      <div className="w-10 h-10 rounded-full border-2 border-white/10 shadow-md" style={{ backgroundColor: hex }} />
+      <span className="text-xs text-muted-foreground font-mono">{hex}</span>
+      <span className="text-xs text-muted-foreground capitalize">{label}</span>
+    </div>
+  );
+}
 
-function ImageGallery({ images }: { images: string[] }) {
-  const [selected, setSelected] = useState<string | null>(null);
+function ImageGrid({ images, label }: { images: string[]; label: string }) {
   const [errors, setErrors] = useState<Set<string>>(new Set());
   const valid = images.filter((u) => !errors.has(u));
-
-  if (valid.length === 0) {
-    return (
-      <p className="text-xs text-muted-foreground italic">
-        No accessible images found — competitor CDN may block hotlinking. Images will still be uploaded to Shopify via URL.
-      </p>
-    );
-  }
-
+  if (valid.length === 0) return <p className="text-xs text-muted-foreground italic">No images loaded</p>;
   return (
     <>
-      <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">
-        {images.map((url) => {
-          if (errors.has(url)) return null;
-          return (
-            <button
-              key={url}
-              onClick={() => setSelected(url)}
-              className="aspect-square rounded-lg overflow-hidden border border-border hover:border-primary/60 transition-all bg-background"
-            >
-              <img
-                src={url}
-                alt=""
-                className="w-full h-full object-cover"
-                loading="lazy"
-                onError={() => setErrors((s) => new Set([...s, url]))}
-              />
-            </button>
-          );
-        })}
+      <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+        {valid.slice(0, 10).map((url) => (
+          <div key={url} className="aspect-square rounded-lg overflow-hidden border border-border bg-background">
+            <img src={url} alt="" className="w-full h-full object-cover" loading="lazy"
+              onError={() => setErrors((s) => new Set([...s, url]))} />
+          </div>
+        ))}
       </div>
-      <p className="text-xs text-muted-foreground mt-2">
-        {valid.length} image{valid.length !== 1 ? "s" : ""} scraped — all uploaded to your Shopify product
-      </p>
-      {selected && (
-        <div
-          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-6"
-          onClick={() => setSelected(null)}
-        >
-          <img
-            src={selected}
-            alt=""
-            className="max-w-full max-h-full rounded-xl shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          />
-          <button
-            onClick={() => setSelected(null)}
-            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white text-xl"
-          >
-            ✕
-          </button>
-        </div>
-      )}
+      <p className="text-xs text-muted-foreground mt-2">{valid.length} {label}</p>
     </>
   );
 }
 
-// ── CSS Preview ───────────────────────────────────────────────────────────────
-
-function CSSPreview({ css }: { css: string }) {
+function FilePreview({ name, size, preview }: { name: string; size: number; preview: string }) {
   const [expanded, setExpanded] = useState(false);
-  const lines = css.split("\n").length;
+  const ext = name.split(".").pop() ?? "";
+  const icon = ext === "liquid" ? "💧" : ext === "css" ? "🎨" : ext === "json" ? "📋" : "📄";
+  return (
+    <div className="bg-background border border-border rounded-lg overflow-hidden">
+      <button onClick={() => setExpanded((e) => !e)}
+        className="w-full flex items-center gap-3 px-4 py-3 hover:bg-white/5 transition-all text-left">
+        <span className="text-lg">{icon}</span>
+        <span className="flex-1 text-xs font-mono text-foreground">{name}</span>
+        <span className="text-xs text-muted-foreground">{(size / 1024).toFixed(1)} KB</span>
+        <span className="text-xs text-primary">{expanded ? "▲" : "▼"}</span>
+      </button>
+      {expanded && (
+        <pre className="text-xs text-muted-foreground p-4 overflow-x-auto max-h-48 overflow-y-auto border-t border-border bg-black/20">
+          {preview.replace("...", "\n...")}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+// ── Scanning Steps Animation ──────────────────────────────────────────────────
+
+const SCAN_STEPS = [
+  { icon: "🏠", label: "Scraping Home Page", sublabel: "Layout, hero, nav, sections, colors" },
+  { icon: "📦", label: "Scraping Product Page", sublabel: "Images, pricing, bundle items, CTAs" },
+  { icon: "📸", label: "Capturing Screenshots", sublabel: "Full-page visual snapshots for AI" },
+  { icon: "🤖", label: "Gemini Vision Analysis", sublabel: "AI reads screenshots + HTML" },
+  { icon: "💧", label: "Generating Liquid Templates", sublabel: "theme.liquid, sections, templates" },
+  { icon: "🎨", label: "Generating CSS Override", sublabel: "Fonts, colors, animations, layout" },
+];
+
+function ScanningProgress() {
+  const [step, setStep] = useState(0);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  useState(() => {
+    timerRef.current = setInterval(() => {
+      setStep((s) => Math.min(s + 1, SCAN_STEPS.length - 1));
+    }, 8000);
+    return () => { if (timerRef.current) clearInterval(timerRef.current); };
+  });
 
   return (
-    <div>
-      <div className="flex items-center justify-between mb-2">
-        <span className="text-xs text-muted-foreground">
-          {lines} lines · {(css.length / 1024).toFixed(1)} KB
-        </span>
-        <button
-          onClick={() => setExpanded((e) => !e)}
-          className="text-xs text-primary hover:underline"
-        >
-          {expanded ? "Collapse" : "Expand CSS"}
-        </button>
+    <div className="fade-in bg-card border border-border rounded-xl p-8 space-y-6">
+      <div className="flex flex-col items-center gap-3 text-center">
+        <Spinner size="lg" />
+        <div>
+          <p className="font-bold text-foreground text-lg">Full Website Clone In Progress</p>
+          <p className="text-sm text-muted-foreground mt-1">
+            Scanning home page + product page → AI generates complete Shopify theme
+          </p>
+        </div>
       </div>
-      <pre
-        className={`text-xs text-muted-foreground bg-background border border-border rounded-lg p-4 overflow-x-auto ${
-          expanded ? "" : "max-h-32 overflow-y-hidden"
-        } transition-all`}
-      >
-        {css}
-      </pre>
-      {!expanded && (
-        <div className="h-8 bg-gradient-to-t from-card to-transparent -mt-8 relative pointer-events-none rounded-b-lg" />
-      )}
+      <div className="space-y-2">
+        {SCAN_STEPS.map((s, i) => (
+          <div key={i} className={`flex items-center gap-3 px-4 py-3 rounded-lg border transition-all ${
+            i < step ? "bg-emerald-900/20 border-emerald-700/40"
+            : i === step ? "bg-primary/10 border-primary/40"
+            : "bg-background border-border opacity-40"
+          }`}>
+            <span className="text-lg">{s.icon}</span>
+            <div className="flex-1">
+              <p className="text-sm font-semibold text-foreground">{s.label}</p>
+              <p className="text-xs text-muted-foreground">{s.sublabel}</p>
+            </div>
+            <span className="text-sm">
+              {i < step ? "✅" : i === step ? <Spinner size="sm" /> : "⏳"}
+            </span>
+          </div>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground text-center">
+        This takes 60–120 seconds. Gemini is analyzing 2 full-page screenshots + HTML to generate your Liquid templates.
+      </p>
     </div>
   );
 }
 
 // ── Main Dashboard ────────────────────────────────────────────────────────────
 
+const TARGET_STORE = "az2fjs-ch.myshopify.com";
+const THEME_ID = "158775902441";
+
 export default function Dashboard() {
   const { toasts, push } = useToast();
-
   const [phase, setPhase] = useState<Phase>("idle");
-  const [competitorUrl, setCompetitorUrl] = useState("");
-  const [targetShopifyUrl] = useState("az2fjs-ch.myshopify.com");
-  const [themeId] = useState("158775902441");
-  const [staged, setStaged] = useState<StagedPayload | null>(null);
+  const [productUrl, setProductUrl] = useState("https://www.medicalnote.in/products/all-medical-notes-bundle");
+  const [staged, setStaged] = useState<StagedDeepClone | null>(null);
   const [result, setResult] = useState<ApproveResult | null>(null);
   const [errorMsg, setErrorMsg] = useState("");
 
-  async function handleAnalyze() {
-    if (!competitorUrl.trim()) {
-      push("Please enter a competitor product URL", "error");
-      return;
-    }
-    setPhase("analyzing");
+  async function handleScan() {
+    if (!productUrl.trim()) { push("Enter a competitor product URL", "error"); return; }
+    setPhase("scanning");
     setStaged(null);
     setErrorMsg("");
 
     try {
-      const res = await fetch("/api/stage-clone", {
+      const res = await fetch("/api/deep-clone-stage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ competitorUrl, targetShopifyUrl, themeId }),
+        body: JSON.stringify({ productUrl, targetShopifyUrl: TARGET_STORE, themeId: THEME_ID }),
       });
-      const data = (await res.json()) as {
-        success?: boolean;
-        staged?: StagedPayload;
-        error?: string;
-      };
-
-      if (!res.ok || !data.success || !data.staged) {
-        throw new Error(data.error ?? `HTTP ${res.status}`);
-      }
-
+      const data = (await res.json()) as { success?: boolean; staged?: StagedDeepClone; error?: string };
+      if (!res.ok || !data.success || !data.staged) throw new Error(data.error ?? `HTTP ${res.status}`);
       setStaged(data.staged);
       setPhase("staged");
-      const imgCount = data.staged.imageUrls?.length ?? 0;
-      const animCount = data.staged.scrapedData.animationClasses?.length ?? 0;
-      push(
-        `Deep scan complete — ${imgCount} images, ${animCount} animation classes, CSS override generated`,
-        "success",
-      );
+      push(`Deep clone ready — ${data.staged.scrape.allImages.length} images, ${Object.keys(data.staged.themeFiles).length} theme files generated`, "success");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setErrorMsg(msg);
       setPhase("error");
-      push(`Analysis failed: ${msg.slice(0, 80)}`, "error");
+      push(`Scan failed: ${msg.slice(0, 80)}`, "error");
     }
   }
 
@@ -288,36 +244,23 @@ export default function Dashboard() {
     setPhase("approving");
 
     try {
-      const res = await fetch("/api/approve-clone", {
+      const res = await fetch("/api/deep-clone-approve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           targetShopifyUrl: staged.targetShopifyUrl,
           themeId: staged.themeId,
-          modifiedSettings: staged.modifiedSettings,
-          productCopy: staged.productCopy,
-          imageUrls: staged.imageUrls ?? [],
-          cssOverride: staged.cssOverride ?? "",
+          productTitle: staged.scrape.productTitle,
+          productPrice: staged.scrape.productPrice || "27.00",
+          productImages: staged.scrape.allImages,
+          themeFiles: staged._fullThemeFiles,
         }),
       });
-      const data = (await res.json()) as {
-        success?: boolean;
-        result?: ApproveResult;
-        error?: string;
-      };
-
-      if (!res.ok || !data.success || !data.result) {
-        throw new Error(data.error ?? `HTTP ${res.status}`);
-      }
-
+      const data = (await res.json()) as { success?: boolean; result?: ApproveResult; error?: string };
+      if (!res.ok || !data.success || !data.result) throw new Error(data.error ?? `HTTP ${res.status}`);
       setResult(data.result);
       setPhase("done");
-      const uploaded = data.result.images?.uploaded ?? 0;
-      const cssOk = data.result.cssInjection?.themePatched;
-      push(
-        `Full clone live! ${uploaded} images uploaded. CSS ${cssOk ? "injected ✓" : "queued"}.`,
-        "success",
-      );
+      push(`🚀 Live! ${data.result.theme.fileCount} theme files pushed. ${data.result.images.uploaded} images uploaded.`, "success");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setErrorMsg(msg);
@@ -326,121 +269,89 @@ export default function Dashboard() {
     }
   }
 
-  function handleDeny() {
-    setStaged(null);
-    setPhase("idle");
-    push("Staged clone discarded", "info");
-  }
-
   return (
     <div className="min-h-screen bg-background text-foreground">
       <ToastContainer toasts={toasts} />
 
       {/* Header */}
       <header className="border-b border-border bg-card/50 backdrop-blur-sm sticky top-0 z-40">
-        <div className="max-w-4xl mx-auto px-6 py-4 flex items-center gap-3">
-          <div className="w-8 h-8 rounded-lg bg-primary/20 border border-primary/30 flex items-center justify-center text-lg">
-            ⚡
-          </div>
+        <div className="max-w-5xl mx-auto px-6 py-4 flex items-center gap-3">
+          <div className="w-8 h-8 rounded-lg bg-primary/20 border border-primary/30 flex items-center justify-center text-lg">⚡</div>
           <div>
-            <h1 className="text-base font-bold text-foreground leading-none">Shopify Auto-Injector</h1>
+            <h1 className="text-base font-bold text-foreground leading-none">Shopify Website Cloner</h1>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Deep Scan → AI Rewrite → CSS Inject → Approve → Push Live
+              Scan Home + Product → AI Vision → Generate Liquid Templates → Push Live
             </p>
           </div>
           <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
             <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
-            {targetShopifyUrl}
+            {TARGET_STORE}
           </div>
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-6 py-8 space-y-6">
+      <main className="max-w-5xl mx-auto px-6 py-8 space-y-6">
+
         {/* URL Input */}
         <div className="bg-card border border-border rounded-xl p-6">
-          <label className="block text-sm font-semibold text-foreground mb-2">
-            Competitor Product URL
+          <label className="block text-sm font-bold text-foreground mb-1">
+            🔍 Competitor Product URL
           </label>
           <p className="text-xs text-muted-foreground mb-4">
-            Paste any Shopify product URL. The bot will deep-scan everything — all images, animations,
-            sections, bundle content, colors, fonts — then inject a full CSS override into your store's
-            theme and create a cloned product.
+            Paste any competitor product page URL. The bot will scan the <strong>entire website</strong> — home page + product page — capturing every visual element, color, font, layout, section, and image. Then Gemini AI generates matching Shopify Liquid templates and pushes them to your store.
           </p>
           <div className="flex gap-3">
             <input
               type="url"
               className="flex-1 bg-background border border-border rounded-lg px-4 py-2.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 transition"
               placeholder="https://competitor-store.com/products/their-product"
-              value={competitorUrl}
-              onChange={(e) => setCompetitorUrl(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && phase === "idle") void handleAnalyze(); }}
-              disabled={phase === "analyzing" || phase === "approving"}
+              value={productUrl}
+              onChange={(e) => setProductUrl(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && phase === "idle") void handleScan(); }}
+              disabled={phase === "scanning" || phase === "approving"}
             />
             <button
-              onClick={() => void handleAnalyze()}
-              disabled={phase === "analyzing" || phase === "approving"}
-              className="flex items-center gap-2 px-5 py-2.5 bg-primary hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed text-primary-foreground font-semibold text-sm rounded-lg transition-all"
+              onClick={() => void handleScan()}
+              disabled={phase === "scanning" || phase === "approving"}
+              className="flex items-center gap-2 px-6 py-2.5 bg-primary hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed text-primary-foreground font-bold text-sm rounded-lg transition-all"
             >
-              {phase === "analyzing" ? (
-                <><Spinner size="sm" /> Scanning…</>
-              ) : (
-                <><span>🔍</span> Deep Scan &amp; Clone</>
-              )}
+              {phase === "scanning" ? <><Spinner size="sm" /> Scanning…</> : <><span>🚀</span> Deep Clone Website</>}
             </button>
           </div>
+          <p className="text-xs text-muted-foreground mt-3 flex items-center gap-2">
+            <span>💡</span>
+            Home page URL is auto-detected from the product URL. Both pages are scanned with full screenshots.
+          </p>
         </div>
 
-        {/* Analyzing progress */}
-        {phase === "analyzing" && (
-          <div className="fade-in bg-card border border-border rounded-xl p-8 flex flex-col items-center gap-4 text-center">
-            <Spinner size="lg" />
-            <div>
-              <p className="font-semibold text-foreground">Full deep-clone in progress…</p>
-              <p className="text-sm text-muted-foreground mt-1">
-                Scraping all images, animations, bundles, sections, CSS → Pulling theme → AI rewriting
-                everything + generating CSS override stylesheet
-              </p>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 w-full mt-2">
-              {[
-                { icon: "🖼️", label: "Scraping Images" },
-                { icon: "✨", label: "Detecting Animations" },
-                { icon: "📦", label: "Extracting Bundles" },
-                { icon: "🎨", label: "Generating CSS" },
-              ].map((s, i) => (
-                <div
-                  key={i}
-                  className="flex flex-col items-center gap-2 bg-background border border-border rounded-lg p-3"
-                >
-                  <span className="text-xl">{s.icon}</span>
-                  <div className="flex items-center gap-1.5">
-                    <Spinner size="sm" />
-                    <span className="text-xs text-muted-foreground">{s.label}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
+        {/* Scanning */}
+        {phase === "scanning" && <ScanningProgress />}
 
-        {/* Staging Area */}
+        {/* Staged Preview */}
         {(phase === "staged" || phase === "approving") && staged && (
           <div className="fade-in space-y-4">
-            <div className="flex items-center gap-2 mb-1">
-              <span className="text-lg">🧪</span>
-              <h2 className="text-base font-bold text-foreground">Full Clone Preview</h2>
-              <span className="ml-auto text-xs bg-amber-900/40 border border-amber-700/50 text-amber-300 px-2.5 py-1 rounded-full font-medium">
-                NOT yet live — awaiting approval
+            <div className="flex items-center gap-3 mb-2">
+              <span className="text-2xl">🧬</span>
+              <div>
+                <h2 className="text-base font-bold text-foreground">Clone Ready — "{staged.storeName}"</h2>
+                <p className="text-xs text-muted-foreground">
+                  Home: <a href={staged.homeUrl} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">{staged.homeUrl}</a>
+                  {" · "}
+                  Product: <a href={staged.productUrl} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">view</a>
+                </p>
+              </div>
+              <span className="ml-auto text-xs bg-amber-900/40 border border-amber-700/50 text-amber-300 px-3 py-1 rounded-full font-medium">
+                Awaiting approval
               </span>
             </div>
 
-            {/* Stats bar */}
+            {/* Stats */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {[
-                { icon: "🖼️", label: "Images", value: String(staged.imageUrls?.length ?? 0) },
-                { icon: "✨", label: "Animations", value: String(staged.scrapedData.animationClasses?.length ?? 0) },
-                { icon: "📦", label: "Bundle Items", value: String(staged.scrapedData.copy.bundleItems?.length ?? 0) },
-                { icon: "🎨", label: "CSS Size", value: `${((staged.cssOverride?.length ?? 0) / 1024).toFixed(1)} KB` },
+                { icon: "💧", label: "Theme Files", value: `${Object.keys(staged.themeFiles).length} files` },
+                { icon: "🖼️", label: "Images", value: `${staged.scrape.allImages.length} found` },
+                { icon: "📦", label: "Bundle Items", value: `${staged.scrape.bundleItems.length}` },
+                { icon: "🔗", label: "Nav Links", value: `${staged.scrape.navLinks.length} scraped` },
               ].map((s, i) => (
                 <div key={i} className="bg-card border border-border rounded-xl p-4 text-center">
                   <p className="text-2xl mb-1">{s.icon}</p>
@@ -451,142 +362,112 @@ export default function Dashboard() {
             </div>
 
             {/* Announcement bar */}
-            {staged.scrapedData.copy.announcementBar && (
-              <div className="bg-red-900/30 border border-red-700/40 rounded-xl px-5 py-3 flex items-center gap-3">
-                <span className="text-sm">📢</span>
+            {staged.scrape.announcement && (
+              <div className="bg-yellow-900/20 border border-yellow-700/40 rounded-xl px-5 py-3 flex items-center gap-3">
+                <span>📢</span>
                 <div>
-                  <p className="text-xs font-semibold text-red-300 mb-0.5">Announcement Bar Scraped</p>
-                  <p className="text-xs text-muted-foreground">{staged.scrapedData.copy.announcementBar}</p>
+                  <p className="text-xs font-semibold text-yellow-300">Announcement Bar</p>
+                  <p className="text-sm text-foreground font-medium">{staged.scrape.announcement}</p>
                 </div>
               </div>
             )}
 
-            {/* Images */}
-            <Card
-              title="Scraped Product Images"
-              badge={
-                <span className="text-xs font-mono bg-blue-900/40 border border-blue-700/40 text-blue-300 px-2 py-0.5 rounded">
-                  {staged.imageUrls?.length ?? 0} found
-                </span>
-              }
-            >
-              <ImageGallery images={staged.imageUrls ?? []} />
-            </Card>
+            {/* Two-column: home + product */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <Card title="🏠 Home Page — Scraped" badge={
+                <span className="text-xs bg-blue-900/40 border border-blue-700/40 text-blue-300 px-2 py-0.5 rounded">{staged.scrape.homeSections.length} sections</span>
+              }>
+                <div className="space-y-3">
+                  <div className="flex gap-3 flex-wrap">
+                    {Object.entries(staged.scrape.colors).map(([label, hex]) => (
+                      <ColorSwatch key={label} hex={hex} label={label} />
+                    ))}
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground mb-1 font-semibold">FONTS</p>
+                    <p className="text-xs text-foreground">{staged.scrape.fonts.slice(0, 3).join(", ")}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground mb-1.5 font-semibold">NAV LINKS</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {staged.scrape.navLinks.slice(0, 8).map((l, i) => (
+                        <span key={i} className="text-xs bg-background border border-border rounded px-2 py-1">{l.text}</span>
+                      ))}
+                    </div>
+                  </div>
+                  {staged.scrape.homeImages.length > 0 && (
+                    <ImageGrid images={staged.scrape.homeImages.slice(0, 6)} label="home images scraped" />
+                  )}
+                </div>
+              </Card>
 
-            {/* Color Palette */}
-            <Card title="Extracted Color Palette">
-              <div className="flex gap-6 flex-wrap">
-                {Object.entries(staged.scrapedData.colors).map(([label, hex]) => (
-                  <ColorSwatch key={label} hex={hex} label={label} />
+              <Card title="📦 Product Page — Scraped" badge={
+                <span className="text-xs bg-emerald-900/40 border border-emerald-700/40 text-emerald-300 px-2 py-0.5 rounded">{staged.scrape.productPrice}</span>
+              }>
+                <div className="space-y-3">
+                  <div>
+                    <p className="text-xs text-muted-foreground mb-1">PRODUCT TITLE</p>
+                    <p className="text-sm font-bold text-foreground leading-tight">{staged.scrape.productTitle}</p>
+                  </div>
+                  {staged.scrape.originalPrice && (
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold text-red-400">{staged.scrape.productPrice}</span>
+                      <span className="text-xs line-through text-muted-foreground">{staged.scrape.originalPrice}</span>
+                    </div>
+                  )}
+                  {staged.scrape.productImages.length > 0 && (
+                    <ImageGrid images={staged.scrape.productImages.slice(0, 5)} label="product images" />
+                  )}
+                  {staged.scrape.bundleItems.length > 0 && (
+                    <div>
+                      <p className="text-xs text-muted-foreground mb-1.5 font-semibold">BUNDLE ITEMS ({staged.scrape.bundleItems.length})</p>
+                      <div className="max-h-36 overflow-y-auto space-y-1">
+                        {staged.scrape.bundleItems.slice(0, 12).map((item, i) => (
+                          <div key={i} className="flex gap-2 text-xs text-muted-foreground">
+                            <span className="text-emerald-400 shrink-0">✓</span>
+                            <span>{item.slice(0, 80)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </Card>
+            </div>
+
+            {/* Generated Theme Files */}
+            <Card title="💧 Generated Shopify Liquid Theme Files" badge={
+              <span className="text-xs bg-purple-900/40 border border-purple-700/40 text-purple-300 px-2 py-0.5 rounded">
+                {Object.keys(staged.themeFiles).length} files — will replace theme
+              </span>
+            }>
+              <p className="text-xs text-muted-foreground mb-3">
+                These files will be pushed directly to your Shopify theme. Click any file to preview the generated code.
+              </p>
+              <div className="space-y-2">
+                {Object.entries(staged.themeFiles).map(([name, preview]) => (
+                  <FilePreview
+                    key={name}
+                    name={name}
+                    size={staged.themeFilesFullSize[name] ?? preview.length}
+                    preview={preview}
+                  />
                 ))}
-                {/* Hard brand colors */}
-                <ColorSwatch hex="#DD1D1D" label="brand primary" />
-                <ColorSwatch hex="#001D39" label="brand accent" />
               </div>
             </Card>
-
-            {/* CSS Override */}
-            <Card
-              title="Generated CSS Override"
-              badge={
-                <span className="text-xs bg-purple-900/40 border border-purple-700/40 text-purple-300 px-2 py-0.5 rounded font-medium">
-                  Will inject into theme.liquid
-                </span>
-              }
-            >
-              {staged.cssOverride ? (
-                <CSSPreview css={staged.cssOverride} />
-              ) : (
-                <p className="text-xs text-muted-foreground italic">No CSS override generated</p>
-              )}
-            </Card>
-
-            {/* Product Copy */}
-            <Card
-              title="AI-Generated Product Copy"
-              badge={
-                <span className="text-xs font-mono bg-emerald-900/40 border border-emerald-700/40 text-emerald-300 px-2 py-0.5 rounded">
-                  ${staged.productCopy.price}
-                </span>
-              }
-            >
-              <p className="font-semibold text-foreground text-lg leading-tight mb-3">
-                {staged.productCopy.title}
-              </p>
-              <div
-                className="html-preview text-sm text-muted-foreground max-h-64 overflow-y-auto border border-border rounded-lg p-4 bg-background"
-                dangerouslySetInnerHTML={{ __html: staged.productCopy.body_html }}
-              />
-            </Card>
-
-            {/* Bundle Items */}
-            {staged.scrapedData.copy.bundleItems &&
-              staged.scrapedData.copy.bundleItems.length > 0 && (
-                <Card
-                  title="Scraped Bundle Items"
-                  badge={
-                    <span className="text-xs font-mono bg-orange-900/40 border border-orange-700/40 text-orange-300 px-2 py-0.5 rounded">
-                      {staged.scrapedData.copy.bundleItems.length} items
-                    </span>
-                  }
-                >
-                  <div className="max-h-48 overflow-y-auto space-y-1.5">
-                    {staged.scrapedData.copy.bundleItems.slice(0, 20).map((item, i) => (
-                      <div
-                        key={i}
-                        className="flex items-start gap-2 bg-background rounded-lg px-3 py-2 border border-border"
-                      >
-                        <span className="text-xs text-emerald-400 mt-0.5">✓</span>
-                        <span className="text-xs text-muted-foreground">{item}</span>
-                      </div>
-                    ))}
-                  </div>
-                </Card>
-              )}
-
-            {/* Product Sections */}
-            {staged.scrapedData.copy.allSections &&
-              staged.scrapedData.copy.allSections.length > 0 && (
-                <Card
-                  title="Scraped Page Sections"
-                  badge={
-                    <span className="text-xs font-mono bg-purple-900/40 border border-purple-700/40 text-purple-300 px-2 py-0.5 rounded">
-                      {staged.scrapedData.copy.allSections.length} sections
-                    </span>
-                  }
-                >
-                  <div className="space-y-2 max-h-48 overflow-y-auto">
-                    {staged.scrapedData.copy.allSections.map((s, i) => (
-                      <div key={i} className="bg-background rounded-lg px-4 py-2.5 border border-border">
-                        <p className="text-xs font-semibold text-foreground mb-0.5">{s.heading}</p>
-                        <p className="text-xs text-muted-foreground line-clamp-2">{s.body}</p>
-                      </div>
-                    ))}
-                  </div>
-                </Card>
-              )}
 
             {/* Boss's Law */}
-            <Card
-              title="Boss's Law — CTA Enforcement"
-              badge={
-                <span className="text-xs bg-emerald-900/40 border border-emerald-700/40 text-emerald-300 px-2 py-0.5 rounded font-medium">
-                  ✓ Confirmed
-                </span>
-              }
-            >
-              <div className="space-y-2">
-                {Object.entries(staged.localeCTAs).map(([key, value]) => (
-                  <div
-                    key={key}
-                    className="flex items-center justify-between bg-background rounded-lg px-4 py-2.5 border border-border"
-                  >
-                    <span className="text-xs font-mono text-muted-foreground">{key}</span>
-                    <span className="text-xs font-semibold text-emerald-400 font-mono">"{value}"</span>
-                  </div>
-                ))}
+            <div className="bg-card border border-border rounded-xl px-5 py-4 flex items-center gap-3">
+              <span className="text-2xl">👑</span>
+              <div>
+                <p className="text-sm font-bold text-foreground">Boss's Law — CTAs Enforced</p>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  All buttons will say: <strong className="text-emerald-400">"instant Donwload pdf"</strong> ·{" "}
+                  <strong className="text-emerald-400">"Follow on youtube"</strong> ·{" "}
+                  <strong className="text-emerald-400">"follow on tiktok"</strong>
+                </p>
               </div>
-            </Card>
+            </div>
 
             {/* Action Buttons */}
             <div className="flex gap-4 pt-2">
@@ -595,33 +476,17 @@ export default function Dashboard() {
                 disabled={phase === "approving"}
                 className="flex-1 flex items-center justify-center gap-2 py-4 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-base rounded-xl transition-all shadow-lg shadow-emerald-900/40"
               >
-                {phase === "approving" ? (
-                  <><Spinner size="sm" /> Injecting into Shopify…</>
-                ) : (
-                  <><span>🚀</span> Approve &amp; Push Full Clone Live</>
-                )}
+                {phase === "approving"
+                  ? <><Spinner size="sm" /> Pushing {Object.keys(staged._fullThemeFiles ?? {}).length} theme files to Shopify…</>
+                  : <><span>🚀</span> Approve — Push Full Clone to Shopify Live</>}
               </button>
               <button
-                onClick={handleDeny}
+                onClick={() => { setStaged(null); setPhase("idle"); }}
                 disabled={phase === "approving"}
-                className="px-8 flex items-center justify-center gap-2 py-4 bg-card border border-border hover:border-red-700 hover:bg-red-950/30 disabled:opacity-60 disabled:cursor-not-allowed text-foreground hover:text-red-300 font-bold text-base rounded-xl transition-all"
+                className="px-8 py-4 bg-card border border-border hover:border-red-700 hover:bg-red-950/30 disabled:opacity-60 text-foreground hover:text-red-300 font-bold rounded-xl transition-all"
               >
-                <span>❌</span> Discard
+                ❌ Discard
               </button>
-            </div>
-          </div>
-        )}
-
-        {/* Approving overlay */}
-        {phase === "approving" && (
-          <div className="fade-in bg-card border border-border rounded-xl p-6 flex items-center gap-4">
-            <Spinner size="lg" />
-            <div>
-              <p className="font-semibold text-foreground">Full clone injection in progress…</p>
-              <p className="text-sm text-muted-foreground">
-                Pushing settings · Injecting CSS into theme.liquid · Creating product ·
-                Uploading images · Enforcing CTAs — all running in parallel.
-              </p>
             </div>
           </div>
         )}
@@ -629,99 +494,59 @@ export default function Dashboard() {
         {/* Done */}
         {phase === "done" && result && (
           <div className="fade-in space-y-4">
-            <div className="bg-emerald-900/20 border border-emerald-700/40 rounded-xl p-6 text-center">
-              <div className="text-4xl mb-3">🚀</div>
-              <h2 className="text-xl font-bold text-emerald-300 mb-1">Full Clone Live on Shopify!</h2>
+            <div className="bg-emerald-900/20 border border-emerald-700/40 rounded-xl p-8 text-center">
+              <div className="text-5xl mb-4">🎉</div>
+              <h2 className="text-2xl font-bold text-emerald-300 mb-2">Your Store Now Looks Like The Competitor!</h2>
               <p className="text-sm text-muted-foreground">
-                CSS injected into theme · Product created · Images uploaded · Boss's Law CTAs enforced
+                {result.theme.fileCount} Liquid theme files pushed · {result.images.uploaded} images uploaded · CTAs enforced
               </p>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {[
-                {
-                  icon: "🎨",
-                  label: "Theme Settings",
-                  value: result.themeUpdate.success ? "Pushed ✓" : "Failed",
-                  ok: result.themeUpdate.success,
-                },
-                {
-                  icon: "💉",
-                  label: "CSS Injected",
-                  value: result.cssInjection?.themePatched
-                    ? "Live in theme ✓"
-                    : result.cssInjection?.cssAsset
-                    ? "Asset pushed ✓"
-                    : "Failed",
-                  ok: !!(result.cssInjection?.cssAsset),
-                },
-                {
-                  icon: "🖼️",
-                  label: "Images",
-                  value: `${result.images?.uploaded ?? 0} uploaded ✓`,
-                  ok: (result.images?.uploaded ?? 0) > 0,
-                },
-                {
-                  icon: "📝",
-                  label: "CTAs",
-                  value: result.localeCTAs.success ? "Enforced ✓" : "Failed",
-                  ok: result.localeCTAs.success,
-                },
+                { icon: "💧", label: "Theme Files Pushed", value: `${result.theme.fileCount} files ✓`, ok: result.theme.fileCount > 0 },
+                { icon: "🖼️", label: "Images Uploaded", value: `${result.images.uploaded} uploaded ✓`, ok: result.images.uploaded > 0 },
+                { icon: "📝", label: "Product Created", value: result.product.title ? "Created ✓" : "Failed", ok: !!result.product.title },
+                { icon: "👑", label: "Boss's Law CTAs", value: result.localeCTAs.success ? "Enforced ✓" : "Pending", ok: result.localeCTAs.success },
               ].map((s, i) => (
                 <div key={i} className="bg-card border border-border rounded-xl p-4 text-center">
                   <p className="text-2xl mb-1">{s.icon}</p>
                   <p className="text-xs text-muted-foreground mb-1">{s.label}</p>
-                  <p
-                    className={`text-sm font-semibold ${
-                      s.ok ? "text-emerald-400" : "text-red-400"
-                    }`}
-                  >
-                    {s.value}
-                  </p>
+                  <p className={`text-sm font-semibold ${s.ok ? "text-emerald-400" : "text-red-400"}`}>{s.value}</p>
                 </div>
               ))}
             </div>
 
+            {result.theme.failed.length > 0 && (
+              <div className="bg-amber-900/20 border border-amber-700/40 rounded-xl p-4">
+                <p className="text-xs font-semibold text-amber-300 mb-2">Some files failed (CLI may need re-auth):</p>
+                {result.theme.failed.map((f) => <p key={f} className="text-xs text-muted-foreground font-mono">{f}</p>)}
+              </div>
+            )}
+
             <div className="bg-card border border-border rounded-xl p-5 space-y-3">
-              <p className="text-sm font-semibold text-foreground">Quick Links</p>
+              <p className="text-sm font-bold text-foreground">🔗 See Your Cloned Store</p>
               <div className="flex flex-col gap-2">
-                <a
-                  href={result.product.storefrontUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-2 text-sm text-primary hover:underline"
-                >
-                  <span>🛍️</span> View Product on Storefront →
+                <a href={result.homeUrl} target="_blank" rel="noopener noreferrer"
+                  className="flex items-center gap-2 text-sm text-primary hover:underline">
+                  🏠 View Your Home Page (see the cloned design) →
                 </a>
-                <a
-                  href={result.product.adminUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-2 text-sm text-primary hover:underline"
-                >
-                  <span>⚙️</span> Edit in Shopify Admin →
+                <a href={result.productUrl} target="_blank" rel="noopener noreferrer"
+                  className="flex items-center gap-2 text-sm text-primary hover:underline">
+                  📦 View Your Product Page →
                 </a>
-                <a
-                  href={`https://az2fjs-ch.myshopify.com`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="flex items-center gap-2 text-sm text-primary hover:underline"
-                >
-                  <span>🏪</span> View Storefront (see CSS changes) →
+                <a href={result.product.adminUrl} target="_blank" rel="noopener noreferrer"
+                  className="flex items-center gap-2 text-sm text-primary hover:underline">
+                  ⚙️ Edit Product in Shopify Admin →
                 </a>
               </div>
             </div>
 
             <button
-              onClick={() => {
-                setPhase("idle");
-                setStaged(null);
-                setResult(null);
-                setCompetitorUrl("");
-              }}
+              onClick={() => { setPhase("idle"); setStaged(null); setResult(null); }}
               className="w-full py-3 bg-card border border-border hover:border-primary/50 text-sm font-semibold rounded-xl transition-all"
             >
-              ← Clone Another Product
+              ← Clone Another Website
             </button>
           </div>
         )}
@@ -744,6 +569,7 @@ export default function Dashboard() {
             </div>
           </div>
         )}
+
       </main>
     </div>
   );

@@ -3,6 +3,7 @@ import healthRouter from "./health";
 import generateStoreRouter from "./generate-store";
 import stageCloneRouter from "./stage-clone";
 import approveCloneRouter from "./approve-clone";
+import deepCloneRouter from "./deep-clone";
 
 const router: IRouter = Router();
 
@@ -10,5 +11,6 @@ router.use(healthRouter);
 router.use(generateStoreRouter);
 router.use(stageCloneRouter);
 router.use(approveCloneRouter);
+router.use(deepCloneRouter);
 
 export default router;
