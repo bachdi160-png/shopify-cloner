@@ -7,7 +7,7 @@ import {
   generateCSSOverrides,
   type BrandingData,
 } from "../modules/ai.js";
-import { pullSettingsFromShopify, pullBaseCss } from "../modules/shopify.js";
+import { pullSettingsFromShopify, pullBaseCss, patchAnnouncementBarText } from "../modules/shopify.js";
 
 const router: IRouter = Router();
 
@@ -124,13 +124,20 @@ router.post(
         computedCSS: scrapedData.computedCSS,
       };
 
-      [modifiedSettings, cssOverride] = await Promise.all([
+      let aiSettings: Record<string, unknown>;
+      [aiSettings, cssOverride] = await Promise.all([
         generateShopifySettings(scrapedData, pullResult.settingsJson),
         generateCSSOverrides(brandingData, baseCss),
       ]);
 
+      // Force-inject competitor announcement bar text (overrides AI if needed)
+      modifiedSettings = patchAnnouncementBarText(
+        aiSettings,
+        scrapedData.copy.announcementBar || "🎉 FESTIVAL SALE DAY | Get 80% OFF Now",
+      );
+
       req.log.info(
-        { cssBytes: cssOverride.length },
+        { cssBytes: cssOverride.length, announcementBar: scrapedData.copy.announcementBar },
         "Stage 3 complete — settings + CSS override ready",
       );
     } catch (err) {

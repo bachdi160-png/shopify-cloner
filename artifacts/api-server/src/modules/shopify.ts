@@ -196,47 +196,145 @@ export async function pushThemeAsset(
   }
 }
 
-// ── Full CSS injection into theme ─────────────────────────────────────────────
+// ── Full CSS injection into theme via CLI ─────────────────────────────────────
 
 /**
- * Pushes a clone-override.css file into the theme's assets and ensures
- * theme.liquid references it so it loads on every page.
+ * Pushes clone-override.css via Shopify CLI (same auth path as settings/locale push),
+ * then patches theme.liquid to load it via CLI pull → modify → push.
+ * This avoids the REST API write_themes scope restriction.
  */
 export async function injectCSSIntoTheme(
   storeUrl: string,
   themeId: string,
   cssContent: string,
 ): Promise<{ cssAsset: string; themePatched: boolean }> {
-  const CSS_KEY = "assets/clone-override.css";
-  const LIQUID_KEY = "layout/theme.liquid";
+  const host = storeHost(storeUrl);
   const LINK_TAG = `{{ 'clone-override.css' | asset_url | stylesheet_tag }}`;
 
-  // 1. Push the CSS asset
-  await pushThemeAsset(storeUrl, themeId, CSS_KEY, cssContent);
+  // ── Step 1: Push CSS asset via CLI ──────────────────────────────────────────
+  const cssTmpId = randomBytes(8).toString("hex");
+  const cssTmpDir = join(tmpdir(), `shopify-css-${cssTmpId}`);
+  const cssAssetsDir = join(cssTmpDir, "assets");
 
-  // 2. Patch theme.liquid to load it
-  let themePatched = false;
   try {
-    let themeLiquid = await pullThemeAsset(storeUrl, themeId, LIQUID_KEY);
+    await mkdir(cssAssetsDir, { recursive: true });
+    await writeFile(join(cssAssetsDir, "clone-override.css"), cssContent, "utf-8");
 
-    if (!themeLiquid.includes("clone-override.css")) {
-      // Inject right before </head>
-      themeLiquid = themeLiquid.replace(
-        /(<\/head>)/i,
-        `  ${LINK_TAG}\n$1`,
-      );
-      await pushThemeAsset(storeUrl, themeId, LIQUID_KEY, themeLiquid);
-      themePatched = true;
-    } else {
-      // Already injected — just refresh the CSS file (already done above)
-      themePatched = true;
-    }
-  } catch {
-    // Non-fatal: CSS file is pushed; theme.liquid patch failed
-    themePatched = false;
+    await runCommand(
+      "npx",
+      [
+        "shopify", "theme", "push",
+        "--store", host,
+        "--theme", themeId,
+        "--only", "assets/clone-override.css",
+        "--path", cssTmpDir,
+        "--no-color",
+      ],
+      { cwd: cssTmpDir },
+    );
+  } finally {
+    await rm(cssTmpDir, { recursive: true, force: true });
   }
 
-  return { cssAsset: CSS_KEY, themePatched };
+  // ── Step 2: Pull theme.liquid, inject link tag, push back via CLI ───────────
+  let themePatched = false;
+  const liquidTmpId = randomBytes(8).toString("hex");
+  const liquidTmpDir = join(tmpdir(), `shopify-liquid-${liquidTmpId}`);
+  const layoutDir = join(liquidTmpDir, "layout");
+
+  try {
+    await mkdir(layoutDir, { recursive: true });
+
+    await runCommand(
+      "npx",
+      [
+        "shopify", "theme", "pull",
+        "--store", host,
+        "--theme", themeId,
+        "--only", "layout/theme.liquid",
+        "--path", liquidTmpDir,
+        "--no-color",
+      ],
+      { cwd: liquidTmpDir },
+    );
+
+    const liquidPath = join(layoutDir, "theme.liquid");
+    let themeLiquid: string;
+    try {
+      themeLiquid = await readFile(liquidPath, "utf-8");
+    } catch {
+      return { cssAsset: "assets/clone-override.css", themePatched: false };
+    }
+
+    if (!themeLiquid.includes("clone-override.css")) {
+      themeLiquid = themeLiquid.replace(/(<\/head>)/i, `  ${LINK_TAG}\n$1`);
+      await writeFile(liquidPath, themeLiquid, "utf-8");
+
+      await runCommand(
+        "npx",
+        [
+          "shopify", "theme", "push",
+          "--store", host,
+          "--theme", themeId,
+          "--only", "layout/theme.liquid",
+          "--path", liquidTmpDir,
+          "--no-color",
+        ],
+        { cwd: liquidTmpDir },
+      );
+    }
+
+    themePatched = true;
+  } catch {
+    themePatched = false;
+  } finally {
+    await rm(liquidTmpDir, { recursive: true, force: true });
+  }
+
+  return { cssAsset: "assets/clone-override.css", themePatched };
+}
+
+// ── Announcement bar text injection ──────────────────────────────────────────
+
+/**
+ * Patches the settings_data.json (in-memory) to inject the competitor's
+ * announcement bar text into every announcement-bar section/block found.
+ * Works with Dawn and most Shopify themes.
+ */
+export function patchAnnouncementBarText(
+  settings: Record<string, unknown>,
+  announcementText: string,
+): Record<string, unknown> {
+  if (!announcementText) return settings;
+
+  function deepPatch(obj: unknown): unknown {
+    if (typeof obj !== "object" || obj === null) return obj;
+
+    if (Array.isArray(obj)) return obj.map(deepPatch);
+
+    const record = obj as Record<string, unknown>;
+    const patched: Record<string, unknown> = {};
+
+    for (const [key, val] of Object.entries(record)) {
+      patched[key] = deepPatch(val);
+    }
+
+    // If this object looks like an announcement block settings, inject text
+    const type = record["type"] as string | undefined;
+    const settings = record["settings"] as Record<string, unknown> | undefined;
+
+    if (
+      (type === "announcement" || type === "announcement-bar") &&
+      settings &&
+      "text" in settings
+    ) {
+      (patched["settings"] as Record<string, unknown>)["text"] = announcementText;
+    }
+
+    return patched;
+  }
+
+  return deepPatch(settings) as Record<string, unknown>;
 }
 
 // ── Pull base CSS for analysis ────────────────────────────────────────────────
