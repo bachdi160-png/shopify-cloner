@@ -161,16 +161,17 @@ BOSS'S LAW — MANDATORY: All CTAs in the body_html MUST use exactly "instant Do
 Return ONLY a valid JSON object with exactly these three keys:
 {
   "title": "<rewritten product title — punchy, benefit-driven, max 80 chars, no quotes inside>",
-  "body_html": "<full HTML product description — use <h2>, <p>, <ul><li> tags — 3-5 sections — premium, conversion-optimized — any CTA links must say 'instant Donwload pdf'>",
+  "body_html": "<HTML description — MAXIMUM 400 words — use <h2>, <p>, <ul><li> tags — 2-3 short sections only — keep it tight and conversion-optimized — any CTA links must say 'instant Donwload pdf'>",
   "price": "<numeric price string only, e.g. '29.99' — extract the first numeric price from pricing info, or default to '27.00' if none found>"
 }
 
+CRITICAL: Keep body_html under 400 words. Short and punchy beats long and comprehensive.
 No markdown fences. No explanation. Raw JSON object only.`;
 
   const response = await ai.models.generateContent({
     model: "gemini-2.5-flash",
     contents: [{ role: "user", parts: [{ text: prompt }] }],
-    config: { maxOutputTokens: 4096 },
+    config: { maxOutputTokens: 8192 },
   });
 
   const text = (response.text ?? "")
