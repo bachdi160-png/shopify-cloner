@@ -22,13 +22,17 @@ interface StagedPayload {
   scrapedData: {
     storeName: string;
     colors: ScrapedColors;
+    images: string[];
     copy: {
       heroHeadline: string;
       heroSubheadline: string;
+      subHeadlines: string[];
+      allSections: Array<{ heading: string; body: string }>;
     };
   };
   productCopy: ProductCopy;
   modifiedSettings: Record<string, unknown>;
+  imageUrls: string[];
   localeCTAs: Record<string, string>;
 }
 
@@ -40,6 +44,7 @@ interface ApproveResult {
   };
   themeUpdate: { success: boolean };
   localeCTAs: { success: boolean };
+  images: { uploaded: number; failed: number };
 }
 
 type Phase =
@@ -67,7 +72,7 @@ function useToast() {
     setToasts((t) => [...t, { id, message, type }]);
     setTimeout(
       () => setToasts((t) => t.filter((x) => x.id !== id)),
-      4000,
+      4500,
     );
   };
 
@@ -108,7 +113,7 @@ function ColorSwatch({ hex, label }: { hex: string; label: string }) {
         style={{ backgroundColor: hex }}
       />
       <span className="text-xs text-muted-foreground font-mono">{hex}</span>
-      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="text-xs text-muted-foreground capitalize">{label}</span>
     </div>
   );
 }
@@ -150,6 +155,72 @@ function Card({
       </div>
       {children}
     </div>
+  );
+}
+
+// ── Image Gallery ─────────────────────────────────────────────────────────────
+
+function ImageGallery({ images }: { images: string[] }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Set<string>>(new Set());
+
+  const valid = images.filter((u) => !errors.has(u));
+
+  if (valid.length === 0) {
+    return (
+      <p className="text-xs text-muted-foreground italic">
+        No accessible images found — competitor CDN may block hotlinking. Images will still be uploaded via Shopify.
+      </p>
+    );
+  }
+
+  return (
+    <>
+      <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">
+        {images.map((url) => {
+          if (errors.has(url)) return null;
+          return (
+            <button
+              key={url}
+              onClick={() => setSelected(url)}
+              className="aspect-square rounded-lg overflow-hidden border border-border hover:border-primary/60 transition-all bg-background"
+            >
+              <img
+                src={url}
+                alt=""
+                className="w-full h-full object-cover"
+                loading="lazy"
+                onError={() => setErrors((s) => new Set([...s, url]))}
+              />
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-xs text-muted-foreground mt-2">
+        {valid.length} image{valid.length !== 1 ? "s" : ""} scraped — all will be uploaded to your Shopify product
+      </p>
+
+      {/* Lightbox */}
+      {selected && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-6"
+          onClick={() => setSelected(null)}
+        >
+          <img
+            src={selected}
+            alt=""
+            className="max-w-full max-h-full rounded-xl shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          />
+          <button
+            onClick={() => setSelected(null)}
+            className="absolute top-4 right-4 w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white text-xl transition"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -196,7 +267,11 @@ export default function Dashboard() {
 
       setStaged(data.staged);
       setPhase("staged");
-      push("AI analysis complete — review before pushing", "success");
+      const imgCount = data.staged.imageUrls?.length ?? 0;
+      push(
+        `AI analysis complete — ${imgCount} image${imgCount !== 1 ? "s" : ""} scraped. Review before pushing.`,
+        "success",
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setErrorMsg(msg);
@@ -220,6 +295,7 @@ export default function Dashboard() {
           themeId: staged.themeId,
           modifiedSettings: staged.modifiedSettings,
           productCopy: staged.productCopy,
+          imageUrls: staged.imageUrls ?? [],
         }),
       });
       const data = (await res.json()) as {
@@ -234,7 +310,8 @@ export default function Dashboard() {
 
       setResult(data.result);
       setPhase("done");
-      push("🚀 Clone pushed live to Shopify!", "success");
+      const uploaded = data.result.images?.uploaded ?? 0;
+      push(`Clone pushed live! ${uploaded} image${uploaded !== 1 ? "s" : ""} uploaded.`, "success");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setErrorMsg(msg);
@@ -285,9 +362,9 @@ export default function Dashboard() {
             Competitor Product URL
           </label>
           <p className="text-xs text-muted-foreground mb-4">
-            Paste any Shopify product URL. The bot will scrape it, rewrite all
-            copy &amp; colors with AI, and prepare a staged preview before
-            touching your store.
+            Paste any Shopify product URL. The bot will scrape it (including all
+            images, descriptions &amp; bundle content), rewrite copy &amp; colors
+            with AI, and prepare a staged preview before touching your store.
           </p>
           <div className="flex gap-3">
             <input
@@ -297,12 +374,12 @@ export default function Dashboard() {
               value={competitorUrl}
               onChange={(e) => setCompetitorUrl(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && phase === "idle") handleAnalyze();
+                if (e.key === "Enter" && phase === "idle") void handleAnalyze();
               }}
               disabled={phase === "analyzing" || phase === "approving"}
             />
             <button
-              onClick={handleAnalyze}
+              onClick={() => void handleAnalyze()}
               disabled={phase === "analyzing" || phase === "approving"}
               className="flex items-center gap-2 px-5 py-2.5 bg-primary hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed text-primary-foreground font-semibold text-sm rounded-lg transition-all"
             >
@@ -326,16 +403,19 @@ export default function Dashboard() {
           <div className="fade-in bg-card border border-border rounded-xl p-8 flex flex-col items-center gap-4 text-center">
             <Spinner size="lg" />
             <div>
-              <p className="font-semibold text-foreground">
-                AI is working…
-              </p>
+              <p className="font-semibold text-foreground">Deep-cloning in progress…</p>
               <p className="text-sm text-muted-foreground mt-1">
-                Scraping competitor store → Pulling theme schema → Generating
-                copy &amp; colors with Gemini
+                Scraping all images, bundle descriptions &amp; product sections →
+                Pulling theme → AI rewriting with Gemini
               </p>
             </div>
-            <div className="flex gap-6 text-xs text-muted-foreground mt-2">
-              {["Scraping", "Pulling Theme", "AI Rewriting"].map((s, i) => (
+            <div className="flex flex-wrap justify-center gap-4 text-xs text-muted-foreground mt-2">
+              {[
+                "Scraping Images",
+                "Extracting Sections",
+                "Pulling Theme",
+                "AI Rewriting",
+              ].map((s, i) => (
                 <div key={i} className="flex items-center gap-1.5">
                   <Spinner size="sm" />
                   {s}
@@ -358,6 +438,18 @@ export default function Dashboard() {
               </span>
             </div>
 
+            {/* Scraped Images */}
+            <Card
+              title="Scraped Product Images"
+              badge={
+                <span className="text-xs font-mono bg-blue-900/40 border border-blue-700/40 text-blue-300 px-2 py-0.5 rounded">
+                  {staged.imageUrls?.length ?? 0} found
+                </span>
+              }
+            >
+              <ImageGallery images={staged.imageUrls ?? []} />
+            </Card>
+
             {/* Color Palette */}
             <Card title="Extracted Color Palette">
               <div className="flex gap-6 flex-wrap">
@@ -371,23 +463,52 @@ export default function Dashboard() {
 
             {/* Product Info */}
             <Card
-              title="AI-Generated Product"
+              title="AI-Generated Product Copy"
               badge={
                 <span className="text-xs font-mono bg-emerald-900/40 border border-emerald-700/40 text-emerald-300 px-2 py-0.5 rounded">
                   ${staged.productCopy.price}
                 </span>
               }
             >
-              <p className="font-semibold text-foreground text-lg leading-tight mb-2">
+              <p className="font-semibold text-foreground text-lg leading-tight mb-3">
                 {staged.productCopy.title}
               </p>
               <div
-                className="html-preview text-sm text-muted-foreground max-h-48 overflow-y-auto"
+                className="html-preview text-sm text-muted-foreground max-h-64 overflow-y-auto border border-border rounded-lg p-4 bg-background"
                 dangerouslySetInnerHTML={{
                   __html: staged.productCopy.body_html,
                 }}
               />
             </Card>
+
+            {/* Scraped Sections */}
+            {staged.scrapedData.copy.allSections &&
+              staged.scrapedData.copy.allSections.length > 0 && (
+                <Card
+                  title="Scraped Product Sections"
+                  badge={
+                    <span className="text-xs font-mono bg-purple-900/40 border border-purple-700/40 text-purple-300 px-2 py-0.5 rounded">
+                      {staged.scrapedData.copy.allSections.length} sections
+                    </span>
+                  }
+                >
+                  <div className="space-y-2 max-h-48 overflow-y-auto">
+                    {staged.scrapedData.copy.allSections.map((s, i) => (
+                      <div
+                        key={i}
+                        className="bg-background rounded-lg px-4 py-2.5 border border-border"
+                      >
+                        <p className="text-xs font-semibold text-foreground mb-0.5">
+                          {s.heading}
+                        </p>
+                        <p className="text-xs text-muted-foreground line-clamp-2">
+                          {s.body}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              )}
 
             {/* Boss's Law Confirmation */}
             <Card
@@ -416,7 +537,7 @@ export default function Dashboard() {
             </Card>
 
             {/* Theme Settings Summary */}
-            <Card title="Theme Settings — AI Rewrite">
+            <Card title="Theme Settings — AI Color Rewrite">
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {(() => {
                   const presets = staged.modifiedSettings["presets"] as
@@ -463,7 +584,7 @@ export default function Dashboard() {
             {/* Action Buttons */}
             <div className="flex gap-4 pt-2">
               <button
-                onClick={handleApprove}
+                onClick={() => void handleApprove()}
                 disabled={phase === "approving"}
                 className="flex-1 flex items-center justify-center gap-2 py-4 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold text-base rounded-xl transition-all shadow-lg shadow-emerald-900/40"
               >
@@ -500,8 +621,8 @@ export default function Dashboard() {
                 Pushing to Shopify…
               </p>
               <p className="text-sm text-muted-foreground">
-                Uploading theme settings, creating product, enforcing CTAs — all
-                in parallel.
+                Uploading theme settings · Creating product · Uploading images ·
+                Enforcing CTAs — all running now.
               </p>
             </div>
           </div>
@@ -516,30 +637,40 @@ export default function Dashboard() {
                 Clone Live on Shopify!
               </h2>
               <p className="text-sm text-muted-foreground">
-                Theme updated · Product created · Boss's Law CTAs enforced
+                Theme updated · Product created · Images uploaded · Boss's Law CTAs enforced
               </p>
             </div>
 
-            <div className="grid sm:grid-cols-3 gap-3">
+            <div className="grid sm:grid-cols-4 gap-3">
               <div className="bg-card border border-border rounded-xl p-4 text-center">
                 <p className="text-2xl mb-1">🎨</p>
-                <p className="text-xs text-muted-foreground mb-1">
-                  Theme Update
-                </p>
+                <p className="text-xs text-muted-foreground mb-1">Theme</p>
                 <p className="text-sm font-semibold text-emerald-400">
                   {result.themeUpdate.success ? "Pushed ✓" : "Failed"}
                 </p>
               </div>
               <div className="bg-card border border-border rounded-xl p-4 text-center">
                 <p className="text-2xl mb-1">📦</p>
-                <p className="text-xs text-muted-foreground mb-1">New Product</p>
+                <p className="text-xs text-muted-foreground mb-1">Product</p>
                 <p className="text-sm font-semibold text-foreground truncate">
                   {result.product.title}
                 </p>
               </div>
               <div className="bg-card border border-border rounded-xl p-4 text-center">
+                <p className="text-2xl mb-1">🖼️</p>
+                <p className="text-xs text-muted-foreground mb-1">Images</p>
+                <p className="text-sm font-semibold text-emerald-400">
+                  {result.images?.uploaded ?? 0} uploaded ✓
+                </p>
+                {(result.images?.failed ?? 0) > 0 && (
+                  <p className="text-xs text-amber-400">
+                    {result.images.failed} skipped
+                  </p>
+                )}
+              </div>
+              <div className="bg-card border border-border rounded-xl p-4 text-center">
                 <p className="text-2xl mb-1">📝</p>
-                <p className="text-xs text-muted-foreground mb-1">Locale CTAs</p>
+                <p className="text-xs text-muted-foreground mb-1">CTAs</p>
                 <p className="text-sm font-semibold text-emerald-400">
                   {result.localeCTAs.success ? "Enforced ✓" : "Failed"}
                 </p>
@@ -601,7 +732,7 @@ export default function Dashboard() {
                     setPhase("idle");
                     setErrorMsg("");
                   }}
-                  className="mt-4 text-sm text-muted-foreground hover:text-foreground underline"
+                  className="mt-3 text-sm text-muted-foreground hover:text-foreground underline"
                 >
                   ← Try again
                 </button>

@@ -21,9 +21,9 @@ const StageCloneBody = z.object({
 /**
  * POST /api/stage-clone
  *
- * Runs scraping + AI generation only.
+ * Runs deep scraping + AI generation only.
  * Does NOT touch the Shopify Admin API.
- * Returns a staged payload for the user to review and approve.
+ * Returns a staged payload (including scraped images) for the user to review and approve.
  */
 router.post(
   "/stage-clone",
@@ -41,16 +41,21 @@ router.post(
 
     req.log.info(
       { competitorUrl, targetShopifyUrl, themeId },
-      "Stage-clone: starting scrape + AI pipeline (no Shopify writes)",
+      "Stage-clone: starting deep scrape + AI pipeline (no Shopify writes)",
     );
 
-    // ── Step 1: Scrape competitor store ──────────────────────────────────────
+    // ── Step 1: Deep scrape competitor store ─────────────────────────────────
     let scrapedData;
     try {
-      req.log.info({ competitorUrl }, "Stage 1/3: Scraping competitor store");
+      req.log.info({ competitorUrl }, "Stage 1/3: Deep-scraping competitor store (images + full HTML)");
       scrapedData = await scrapeCompetitorStore(competitorUrl);
       req.log.info(
-        { storeName: scrapedData.storeName },
+        {
+          storeName: scrapedData.storeName,
+          imageCount: scrapedData.images.length,
+          sectionsCount: scrapedData.copy.allSections.length,
+          hasFullBodyHtml: scrapedData.copy.fullBodyHtml.length > 0,
+        },
         "Stage 1 complete",
       );
     } catch (err) {
@@ -122,6 +127,7 @@ router.post(
         scrapedData,
         productCopy,
         modifiedSettings,
+        imageUrls: scrapedData.images,
         localeCTAs: {
           "products.product.add_to_cart": "instant Donwload pdf",
           "products.product.buy_it_now": "instant Donwload pdf",

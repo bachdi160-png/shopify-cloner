@@ -77,6 +77,11 @@ export async function generateShopifySettings(
 
   const systemPrompt = buildSettingsSystemPrompt(existingSettingsJson);
 
+  const sectionsSnippet = scrapedData.copy.allSections
+    .slice(0, 8)
+    .map((s) => `  • ${s.heading}: ${s.body.slice(0, 120)}`)
+    .join("\n");
+
   const userMessage = `Here is the scraped competitor store data to inspire the rewrite:
 
 Store Name: ${scrapedData.storeName}
@@ -92,9 +97,12 @@ EXTRACTED COPY (use this as inspiration for rewriting text strings):
 Hero Headline: "${scrapedData.copy.heroHeadline}"
 Hero Subheadline: "${scrapedData.copy.heroSubheadline}"
 Sub-headlines: ${JSON.stringify(scrapedData.copy.subHeadlines)}
-Product Descriptions: ${JSON.stringify(scrapedData.copy.productDescriptions)}
+Product Descriptions: ${JSON.stringify(scrapedData.copy.productDescriptions.slice(0, 3))}
 CTA Button Texts: ${JSON.stringify(scrapedData.copy.ctaTexts)}
 Pricing Info: ${JSON.stringify(scrapedData.copy.pricingInfo)}
+
+PRODUCT SECTIONS:
+${sectionsSnippet}
 
 Now return the modified settings_data.json. Remember: same schema, same keys, same structure — only text strings and hex colors changed. Apply Boss's Law to all CTAs.`;
 
@@ -142,30 +150,45 @@ export async function generateProductCopy(
 ): Promise<ProductCopy> {
   const ai = getGeminiClient();
 
+  // Use the full scraped HTML body if available, otherwise fall back to text snippets
+  const bodyContext = scrapedData.copy.fullBodyHtml
+    ? `Full product description HTML (use this as the primary source):\n${scrapedData.copy.fullBodyHtml.slice(0, 6000)}`
+    : `Product descriptions: ${JSON.stringify(scrapedData.copy.productDescriptions)}`;
+
+  const sectionsContext = scrapedData.copy.allSections.length
+    ? `\nProduct sections:\n${scrapedData.copy.allSections
+        .slice(0, 10)
+        .map((s) => `  [${s.heading}]: ${s.body.slice(0, 200)}`)
+        .join("\n")}`
+    : "";
+
   const prompt = `You are a Master Copywriter for premium US/EU digital product markets.
 
-Using the following scraped competitor product data, generate a PREMIUM, conversion-optimized Shopify product listing.
+Using the following scraped competitor product data, generate a PREMIUM, conversion-optimized Shopify product listing that copies the full essence, structure, and selling points of the competitor product.
 
 Scraped Data:
 - Store: ${scrapedData.storeName}
 - URL: ${scrapedData.sourceUrl}
-- Headline: "${scrapedData.copy.heroHeadline}"
+- Main Title: "${scrapedData.copy.heroHeadline}"
 - Sub-headline: "${scrapedData.copy.heroSubheadline}"
 - Sub-headlines: ${JSON.stringify(scrapedData.copy.subHeadlines)}
-- Descriptions: ${JSON.stringify(scrapedData.copy.productDescriptions)}
 - CTA Texts: ${JSON.stringify(scrapedData.copy.ctaTexts)}
 - Price info: ${JSON.stringify(scrapedData.copy.pricingInfo)}
 
+${bodyContext}
+${sectionsContext}
+
 BOSS'S LAW — MANDATORY: All CTAs in the body_html MUST use exactly "instant Donwload pdf". Never use "Buy Now", "Add to Cart", "Download", or any other phrasing.
+
+COPY ALL CONTENT: Reproduce the full product offering — all bundle items, features, benefits, sections, and selling points — rewritten in premium conversion-optimized English. The body_html should be comprehensive and rich.
 
 Return ONLY a valid JSON object with exactly these three keys:
 {
   "title": "<rewritten product title — punchy, benefit-driven, max 80 chars, no quotes inside>",
-  "body_html": "<HTML description — MAXIMUM 400 words — use <h2>, <p>, <ul><li> tags — 2-3 short sections only — keep it tight and conversion-optimized — any CTA links must say 'instant Donwload pdf'>",
+  "body_html": "<Full rich HTML description — use <h2>, <h3>, <p>, <ul><li>, <strong> tags — reproduce ALL sections, bundle items, features, and selling points from the competitor — comprehensive is better — any CTA links must say 'instant Donwload pdf'>",
   "price": "<numeric price string only, e.g. '29.99' — extract the first numeric price from pricing info, or default to '27.00' if none found>"
 }
 
-CRITICAL: Keep body_html under 400 words. Short and punchy beats long and comprehensive.
 No markdown fences. No explanation. Raw JSON object only.`;
 
   const response = await ai.models.generateContent({

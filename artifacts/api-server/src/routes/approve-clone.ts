@@ -4,6 +4,7 @@ import {
   pushSettingsToShopify,
   createProduct,
   enforceLocaleCTAs,
+  uploadProductImages,
 } from "../modules/shopify.js";
 
 const router: IRouter = Router();
@@ -19,15 +20,17 @@ const ApproveCloneBody = z.object({
   themeId: z.string().min(1, "themeId is required"),
   modifiedSettings: z.record(z.unknown()),
   productCopy: ProductCopySchema,
+  imageUrls: z.array(z.string()).optional().default([]),
 });
 
 /**
  * POST /api/approve-clone
  *
- * Takes the approved staged payload and executes all Shopify writes in parallel:
+ * Takes the approved staged payload and executes all Shopify writes:
  *  1. Push modified settings_data.json to theme
  *  2. Create the new product via Admin REST API
  *  3. Enforce Boss's Law CTAs in locales/en.default.json
+ *  4. Upload competitor product images to the new product
  */
 router.post(
   "/approve-clone",
@@ -41,12 +44,12 @@ router.post(
       return;
     }
 
-    const { targetShopifyUrl, themeId, modifiedSettings, productCopy } =
+    const { targetShopifyUrl, themeId, modifiedSettings, productCopy, imageUrls } =
       parsed.data;
 
     req.log.info(
-      { targetShopifyUrl, themeId },
-      "Approve-clone: executing Shopify writes (push settings + create product + locale CTAs)",
+      { targetShopifyUrl, themeId, imageCount: imageUrls.length },
+      "Approve-clone: executing Shopify writes (push settings + create product + locale CTAs + images)",
     );
 
     let pushResult;
@@ -54,6 +57,7 @@ router.post(
     let localeResult;
 
     try {
+      // Run settings push, product creation, and locale CTA enforcement in parallel
       [pushResult, createdProduct, localeResult] = await Promise.all([
         pushSettingsToShopify(targetShopifyUrl, themeId, modifiedSettings),
         createProduct(targetShopifyUrl, productCopy),
@@ -66,7 +70,7 @@ router.post(
           productId: createdProduct.id,
           productUrl: createdProduct.storefrontUrl,
         },
-        "Approve-clone: all Shopify writes complete",
+        "Approve-clone: product created and theme pushed",
       );
     } catch (err) {
       req.log.error({ err }, "Shopify write step failed");
@@ -76,6 +80,28 @@ router.post(
         step: "shopify_write",
       });
       return;
+    }
+
+    // Upload images to the newly created product (non-blocking — don't fail the whole request)
+    let imagesResult = { uploaded: 0, failed: 0, imageUrls: [] as string[] };
+    if (imageUrls.length > 0) {
+      req.log.info(
+        { productId: createdProduct.id, imageCount: imageUrls.length },
+        "Approve-clone: uploading product images",
+      );
+      try {
+        imagesResult = await uploadProductImages(
+          targetShopifyUrl,
+          createdProduct.id,
+          imageUrls,
+        );
+        req.log.info(
+          { uploaded: imagesResult.uploaded, failed: imagesResult.failed },
+          "Approve-clone: image upload complete",
+        );
+      } catch (err) {
+        req.log.warn({ err }, "Image upload failed (non-fatal)");
+      }
     }
 
     res.status(200).json({
@@ -93,6 +119,10 @@ router.post(
           handle: createdProduct.handle,
           adminUrl: createdProduct.adminUrl,
           storefrontUrl: createdProduct.storefrontUrl,
+        },
+        images: {
+          uploaded: imagesResult.uploaded,
+          failed: imagesResult.failed,
         },
         localeCTAs: {
           success: localeResult.success,

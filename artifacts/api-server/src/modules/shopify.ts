@@ -26,6 +26,12 @@ export interface CreateProductResult {
   storefrontUrl: string;
 }
 
+export interface UploadImagesResult {
+  uploaded: number;
+  failed: number;
+  imageUrls: string[];
+}
+
 function storeHost(storeUrl: string): string {
   return storeUrl.replace(/^https?:\/\//, "").replace(/\/$/, "");
 }
@@ -140,11 +146,6 @@ export async function pushSettingsToShopify(
 
 const BOSS_LAW_CTA = "instant Donwload pdf";
 
-/**
- * Pulls locales/en.default.json from the theme, injects Boss's Law CTA text
- * into products.product.add_to_cart and products.product.buy_it_now, then
- * pushes the file back.
- */
 export async function enforceLocaleCTAs(
   storeUrl: string,
   themeId: string,
@@ -186,7 +187,6 @@ export async function enforceLocaleCTAs(
       );
     }
 
-    // Strip leading comment block (same pattern as settings_data.json)
     const stripped = localeRaw.replace(/^\/\*[\s\S]*?\*\/\s*/m, "").trim();
 
     let locale: Record<string, unknown>;
@@ -198,24 +198,19 @@ export async function enforceLocaleCTAs(
       );
     }
 
-    // Inject Boss's Law CTAs at: locale.products.product.add_to_cart / buy_it_now
     const products = locale["products"] as Record<string, unknown> | undefined;
     if (products) {
-      const product = products["product"] as
-        | Record<string, unknown>
-        | undefined;
+      const product = products["product"] as Record<string, unknown> | undefined;
       if (product) {
         product["add_to_cart"] = BOSS_LAW_CTA;
         product["buy_it_now"] = BOSS_LAW_CTA;
       } else {
-        // Key doesn't exist yet — create it
         products["product"] = {
           add_to_cart: BOSS_LAW_CTA,
           buy_it_now: BOSS_LAW_CTA,
         };
       }
     } else {
-      // No products key at all — create the full path
       locale["products"] = {
         product: {
           add_to_cart: BOSS_LAW_CTA,
@@ -253,10 +248,6 @@ export async function enforceLocaleCTAs(
 
 // ── Product creation via Admin REST API ───────────────────────────────────────
 
-/**
- * Creates a new product in the target Shopify store using the Admin REST API.
- * Requires SHOPIFY_ACCESS_TOKEN env var (Custom App token from Shopify Admin).
- */
 export async function createProduct(
   storeUrl: string,
   product: {
@@ -325,6 +316,72 @@ export async function createProduct(
     adminUrl: `https://${host}/admin/products/${id}`,
     storefrontUrl: `https://${host}/products/${handle}`,
   };
+}
+
+// ── Product image upload via Admin REST API ───────────────────────────────────
+
+/**
+ * Uploads competitor images to a Shopify product by passing URLs.
+ * Shopify fetches the images from source URLs and hosts them on its CDN.
+ * Requires SHOPIFY_ACCESS_TOKEN with write_products scope.
+ */
+export async function uploadProductImages(
+  storeUrl: string,
+  productId: string,
+  imageUrls: string[],
+): Promise<UploadImagesResult> {
+  const host = storeHost(storeUrl);
+  const token = process.env["SHOPIFY_ACCESS_TOKEN"];
+
+  if (!token) {
+    throw new Error("SHOPIFY_ACCESS_TOKEN is not set");
+  }
+
+  const uploadUrl = `https://${host}/admin/api/2024-01/products/${productId}/images.json`;
+
+  let uploaded = 0;
+  let failed = 0;
+  const successUrls: string[] = [];
+
+  // Upload images sequentially to avoid rate limits (250ms gap)
+  for (let i = 0; i < imageUrls.length; i++) {
+    const src = imageUrls[i]!;
+    try {
+      const res = await fetch(uploadUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Shopify-Access-Token": token,
+        },
+        body: JSON.stringify({
+          image: {
+            src,
+            position: i + 1,
+          },
+        }),
+      });
+
+      if (res.ok) {
+        const data = (await res.json()) as { image: { src: string } };
+        successUrls.push(data.image.src);
+        uploaded++;
+      } else {
+        const errBody = await res.text();
+        // Skip silently — competitor CDNs often block hotlinking
+        void errBody;
+        failed++;
+      }
+    } catch {
+      failed++;
+    }
+
+    // Rate-limit gap
+    if (i < imageUrls.length - 1) {
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+
+  return { uploaded, failed, imageUrls: successUrls };
 }
 
 // ── Shared CLI runner ─────────────────────────────────────────────────────────

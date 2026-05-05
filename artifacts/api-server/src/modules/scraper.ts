@@ -14,7 +14,10 @@ export interface ScrapedData {
     productDescriptions: string[];
     ctaTexts: string[];
     pricingInfo: string[];
+    fullBodyHtml: string;
+    allSections: Array<{ heading: string; body: string }>;
   };
+  images: string[];
   storeName: string;
   sourceUrl: string;
 }
@@ -26,6 +29,13 @@ function normalizeHex(color: string): string {
   }
   if (hex.length === 6) return `#${hex}`;
   return "#000000";
+}
+
+/** Strip Shopify CDN size suffixes to get full-resolution image URL */
+function fullResUrl(src: string): string {
+  return src
+    .replace(/_(pico|icon|thumb|small|compact|medium|large|grande|1024x1024|2048x2048|\d+x\d*)(\.[a-z]+)(\?.*)?$/i, "$2")
+    .split("?")[0]!;
 }
 
 export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
@@ -58,11 +68,155 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
         "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
     });
 
-    await page.goto(url, { waitUntil: "networkidle2", timeout: 30000 });
+    await page.goto(url, { waitUntil: "networkidle2", timeout: 45000 });
+
+    // Scroll to trigger lazy-loaded images
+    await page.evaluate(async () => {
+      await new Promise<void>((resolve) => {
+        let totalHeight = 0;
+        const distance = 400;
+        const timer = setInterval(() => {
+          window.scrollBy(0, distance);
+          totalHeight += distance;
+          if (totalHeight >= document.body.scrollHeight) {
+            clearInterval(timer);
+            resolve();
+          }
+        }, 150);
+      });
+    });
+
+    await new Promise((r) => setTimeout(r, 1500));
 
     const data = await page.evaluate(() => {
-      const style = getComputedStyle(document.documentElement);
+      // ── JSON-LD extraction (most reliable on Shopify stores) ──────────────
+      let jsonLdImages: string[] = [];
+      let jsonLdDescription = "";
+      let jsonLdName = "";
+      let jsonLdPrice = "";
 
+      const ldScripts = Array.from(
+        document.querySelectorAll<HTMLScriptElement>('script[type="application/ld+json"]'),
+      );
+      for (const s of ldScripts) {
+        try {
+          const obj = JSON.parse(s.textContent || "{}") as Record<string, unknown>;
+          const target =
+            obj["@type"] === "Product"
+              ? obj
+              : Array.isArray(obj["@graph"])
+              ? (obj["@graph"] as Record<string, unknown>[]).find(
+                  (x) => x["@type"] === "Product",
+                )
+              : null;
+          if (target) {
+            jsonLdName = (target["name"] as string) || "";
+            jsonLdDescription = (target["description"] as string) || "";
+            const imgs = target["image"];
+            if (Array.isArray(imgs)) {
+              jsonLdImages = imgs.map(String);
+            } else if (typeof imgs === "string") {
+              jsonLdImages = [imgs];
+            }
+            const offers = target["offers"] as Record<string, unknown> | undefined;
+            if (offers) {
+              jsonLdPrice = String(offers["price"] || "");
+            }
+            break;
+          }
+        } catch {}
+      }
+
+      // ── Product gallery images ────────────────────────────────────────────
+      const gallerySelectors = [
+        ".product__media img",
+        ".product-media img",
+        ".product-gallery img",
+        ".product__images img",
+        "[class*='product'] img",
+        ".product img",
+        ".swiper-slide img",
+        ".slick-slide img",
+        "[class*='gallery'] img",
+        "[class*='carousel'] img",
+        "img[srcset]",
+        "img",
+      ];
+
+      const imageSet = new Set<string>(jsonLdImages);
+      for (const sel of gallerySelectors) {
+        const imgs = Array.from(document.querySelectorAll<HTMLImageElement>(sel));
+        for (const img of imgs) {
+          const srcs = [
+            img.src,
+            img.getAttribute("data-src") || "",
+            img.getAttribute("data-original") || "",
+            img.getAttribute("data-lazy") || "",
+            img.getAttribute("data-zoom-image") || "",
+          ];
+          // Also parse srcset for largest image
+          const srcset = img.srcset || img.getAttribute("data-srcset") || "";
+          if (srcset) {
+            const largest = srcset
+              .split(",")
+              .map((s) => s.trim().split(/\s+/))
+              .filter((p) => p[0])
+              .sort((a, b) => {
+                const wa = parseInt(a[1] || "0");
+                const wb = parseInt(b[1] || "0");
+                return wb - wa;
+              })[0];
+            if (largest?.[0]) srcs.push(largest[0]);
+          }
+          for (const s of srcs) {
+            if (s && s.startsWith("http") && !s.includes("placeholder") && !s.includes("blank")) {
+              imageSet.add(s);
+            }
+          }
+        }
+        if (imageSet.size >= 8) break;
+      }
+
+      // ── Full product description HTML ─────────────────────────────────────
+      const descSelectors = [
+        ".product__description",
+        ".product-description",
+        "[class*='product-description']",
+        "[class*='product__description']",
+        ".description",
+        "#product-description",
+        "[data-product-description]",
+        ".rte",
+        ".product__info",
+      ];
+      let fullBodyHtml = "";
+      for (const sel of descSelectors) {
+        const el = document.querySelector<HTMLElement>(sel);
+        if (el && (el.textContent?.length || 0) > 100) {
+          fullBodyHtml = el.innerHTML;
+          break;
+        }
+      }
+
+      // ── Sections: heading + body pairs ───────────────────────────────────
+      const allSections: Array<{ heading: string; body: string }> = [];
+      const headings = Array.from(document.querySelectorAll("h2, h3, h4")).slice(0, 20);
+      for (const h of headings) {
+        const heading = h.textContent?.trim() || "";
+        if (!heading || heading.length > 200) continue;
+        let body = "";
+        let sib = h.nextElementSibling;
+        while (sib && !["H2", "H3", "H4"].includes(sib.tagName)) {
+          body += (sib.textContent?.trim() || "") + " ";
+          sib = sib.nextElementSibling;
+        }
+        if (body.trim().length > 20) {
+          allSections.push({ heading, body: body.trim() });
+        }
+      }
+
+      // ── Colors ────────────────────────────────────────────────────────────
+      const style = getComputedStyle(document.documentElement);
       const cssVarColor = (name: string) =>
         style.getPropertyValue(name).trim() || "";
 
@@ -73,9 +227,7 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
         .map((el) => getComputedStyle(el).backgroundColor)
         .filter(Boolean);
 
-      const linkColors = Array.from(
-        document.querySelectorAll<HTMLElement>("a"),
-      )
+      const linkColors = Array.from(document.querySelectorAll<HTMLElement>("a"))
         .slice(0, 10)
         .map((el) => getComputedStyle(el).color)
         .filter(Boolean);
@@ -87,9 +239,7 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
           "#" +
           match
             .slice(0, 3)
-            .map((n) =>
-              parseInt(n).toString(16).padStart(2, "0"),
-            )
+            .map((n) => parseInt(n).toString(16).padStart(2, "0"))
             .join("")
         );
       }
@@ -119,31 +269,25 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
         rgbToHex(getComputedStyle(document.body).color) ||
         "#1a1a1a";
 
+      // ── Copy ──────────────────────────────────────────────────────────────
       const h1 = document.querySelector("h1");
-      const heroHeadline = h1?.textContent?.trim() || "";
+      const heroHeadline = jsonLdName || h1?.textContent?.trim() || "";
 
       const h2s = Array.from(document.querySelectorAll("h2"))
         .map((el) => el.textContent?.trim() || "")
         .filter(Boolean)
-        .slice(0, 5);
+        .slice(0, 6);
 
       const heroSubheadline = h2s[0] || "";
       const subHeadlines = h2s.slice(1);
 
-      const descriptionSelectors = [
-        ".product-description",
-        "[class*='description']",
-        ".product__description",
-        "p",
-      ];
       const productDescriptions: string[] = [];
-      for (const sel of descriptionSelectors) {
-        const els = Array.from(document.querySelectorAll<HTMLElement>(sel))
-          .map((el) => el.textContent?.trim() || "")
-          .filter((t) => t.length > 50);
-        productDescriptions.push(...els.slice(0, 3));
-        if (productDescriptions.length >= 3) break;
-      }
+      if (jsonLdDescription) productDescriptions.push(jsonLdDescription);
+      const paragraphs = Array.from(document.querySelectorAll<HTMLElement>("p"))
+        .map((el) => el.textContent?.trim() || "")
+        .filter((t) => t.length > 60)
+        .slice(0, 5);
+      productDescriptions.push(...paragraphs);
 
       const ctaTexts = Array.from(
         document.querySelectorAll<HTMLElement>(
@@ -162,6 +306,7 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
         .map((el) => el.textContent?.trim() || "")
         .filter(Boolean)
         .slice(0, 5);
+      if (jsonLdPrice) pricingInfo.unshift(jsonLdPrice);
 
       const storeName =
         document.querySelector("title")?.textContent?.split("|")[0]?.trim() ||
@@ -179,9 +324,18 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
         productDescriptions,
         ctaTexts,
         pricingInfo,
+        fullBodyHtml,
+        allSections,
         storeName,
+        images: Array.from(imageSet).slice(0, 20),
       };
     });
+
+    // Normalize image URLs to full-resolution
+    const normalizedImages = data.images
+      .map(fullResUrl)
+      .filter((u, i, arr) => arr.indexOf(u) === i) // deduplicate
+      .slice(0, 15);
 
     return {
       colors: {
@@ -197,7 +351,10 @@ export async function scrapeCompetitorStore(url: string): Promise<ScrapedData> {
         productDescriptions: data.productDescriptions,
         ctaTexts: data.ctaTexts,
         pricingInfo: data.pricingInfo,
+        fullBodyHtml: data.fullBodyHtml,
+        allSections: data.allSections,
       },
+      images: normalizedImages,
       storeName: data.storeName,
       sourceUrl: url,
     };
