@@ -77,22 +77,30 @@ router.post(
     };
 
     try {
-      const tasks: [
-        ReturnType<typeof pushSettingsToShopify>,
-        ReturnType<typeof createProduct>,
-        ReturnType<typeof enforceLocaleCTAs>,
-        ReturnType<typeof injectCSSIntoTheme> | Promise<typeof cssResult>,
-      ] = [
+      // CSS injection is non-fatal — run it separately so scope errors don't block the rest
+      const coreTask = Promise.all([
         pushSettingsToShopify(targetShopifyUrl, themeId, modifiedSettings),
         createProduct(targetShopifyUrl, productCopy),
         enforceLocaleCTAs(targetShopifyUrl, themeId),
-        cssOverride.length > 0
-          ? injectCSSIntoTheme(targetShopifyUrl, themeId, cssOverride)
-          : Promise.resolve(cssResult),
-      ];
+      ]);
 
-      [pushResult, createdProduct, localeResult, cssResult] =
-        await Promise.all(tasks);
+      const cssTask =
+        cssOverride.length > 0
+          ? injectCSSIntoTheme(targetShopifyUrl, themeId, cssOverride).catch(
+              (err: unknown) => {
+                req.log.warn(
+                  { err },
+                  "CSS injection failed (non-fatal) — token may need write_themes scope",
+                );
+                return { cssAsset: "", themePatched: false };
+              },
+            )
+          : Promise.resolve(cssResult);
+
+      [[pushResult, createdProduct, localeResult], cssResult] = await Promise.all([
+        coreTask,
+        cssTask,
+      ]);
 
       req.log.info(
         {
