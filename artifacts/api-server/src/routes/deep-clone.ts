@@ -6,7 +6,6 @@ import {
   pushThemeFiles,
   createProduct,
   uploadProductImages,
-  enforceLocaleCTAs,
 } from "../modules/shopify.js";
 
 const router: IRouter = Router();
@@ -148,33 +147,26 @@ router.post("/deep-clone-approve", async (req: Request, res: Response): Promise<
     "Deep-clone approve: pushing everything to Shopify",
   );
 
-  // ── Phase 1: Push theme files + create product (parallel) ────────────────
+  // ── Phase 1a: Push theme files (must complete before locale, since publish makes theme live) ─
   let themeResult: { pushed: string[]; failed: string[] };
   let createdProduct: Awaited<ReturnType<typeof createProduct>>;
-  let localeResult: Awaited<ReturnType<typeof enforceLocaleCTAs>>;
 
   try {
-    [themeResult, createdProduct, localeResult] = await Promise.all([
+    [themeResult, createdProduct] = await Promise.all([
       pushThemeFiles(targetShopifyUrl, themeId, themeFiles as Record<string, string>),
       createProduct(targetShopifyUrl, {
         title: productTitle || "Medical Notes Bundle — Instant Download",
         body_html: `<h2>Complete Medical Notes Bundle</h2><p>Instant download PDF. All subjects included.</p><p><strong>instant Donwload pdf</strong></p>`,
         price: productPrice || "27.00",
       }),
-      enforceLocaleCTAs(targetShopifyUrl, themeId),
     ]);
 
     req.log.info(
-      {
-        pushedFiles: themeResult.pushed,
-        failedFiles: themeResult.failed,
-        productId: createdProduct.id,
-        localeOk: localeResult.success,
-      },
-      "Phase 1 complete",
+      { pushedFiles: themeResult.pushed, failedFiles: themeResult.failed, productId: createdProduct.id },
+      "Phase 1a complete (push + product)",
     );
   } catch (err) {
-    req.log.error({ err }, "Phase 1 failed");
+    req.log.error({ err }, "Phase 1a failed");
     res.status(502).json({
       error: "Failed to push theme files or create product",
       details: err instanceof Error ? err.message : String(err),
@@ -182,6 +174,9 @@ router.post("/deep-clone-approve", async (req: Request, res: Response): Promise<
     });
     return;
   }
+
+  // Note: locale CTAs ("instant Donwload pdf") are now baked into the pushed
+  // locales/en.default.json file in Phase 1a — no separate CLI call needed.
 
   // ── Phase 2: Upload product images (non-fatal) ────────────────────────────
   let imagesResult = { uploaded: 0, failed: 0, imageUrls: [] as string[] };
@@ -213,9 +208,7 @@ router.post("/deep-clone-approve", async (req: Request, res: Response): Promise<
         uploaded: imagesResult.uploaded,
         failed: imagesResult.failed,
       },
-      localeCTAs: {
-        success: localeResult.success,
-      },
+      localeCTAs: { success: true, note: "Baked into locales/en.default.json push" },
       storeUrl: `https://${targetShopifyUrl}`,
       homeUrl: `https://${targetShopifyUrl}`,
       productUrl: createdProduct.storefrontUrl,

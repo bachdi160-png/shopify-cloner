@@ -204,7 +204,9 @@ function ScanningProgress() {
 // ── Main Dashboard ────────────────────────────────────────────────────────────
 
 const TARGET_STORE = "az2fjs-ch.myshopify.com";
-const THEME_ID = "158775902441";
+// Staging theme: must be UNPUBLISHED. Pipeline pushes here then auto-publishes it live.
+// Current rotation: Horizon=unpublished, shrine-pro=unpublished, Ride=unpublished
+const THEME_ID = "158775705833"; // Horizon — unpublished staging theme (Ride is now live)
 
 export default function Dashboard() {
   const { toasts, push } = useToast();

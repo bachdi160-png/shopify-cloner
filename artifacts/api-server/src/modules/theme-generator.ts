@@ -9,6 +9,7 @@ export interface GeneratedThemeFiles {
   "sections/clone-product-main.liquid": string;
   "templates/index.json": string;
   "templates/product.json": string;
+  "locales/en.default.json": string;
 }
 
 function getGemini() {
@@ -52,65 +53,10 @@ async function askGemini(
 
 // ── 1. Layout: theme.liquid ───────────────────────────────────────────────────
 
-async function generateThemeLiquid(ai: GoogleGenAI, scrape: FullSiteScrape): Promise<string> {
-  const prompt = `You are an expert Shopify theme developer. 
-I'm showing you a screenshot of the competitor store's home page.
-
-Here is the store's header HTML (nav + announcement bar):
-${stripScripts(scrape.homePage.headerHtml).slice(0, 3000)}
-
-Here is the store's footer HTML:
-${stripScripts(scrape.homePage.footerHtml).slice(0, 2000)}
-
-Store colors: primary=${scrape.homePage.colors.primary}, bg=${scrape.homePage.colors.background}, text=${scrape.homePage.colors.text}
-Announcement bar text: "${scrape.homePage.announcement || scrape.productPage.announcement}"
-Nav links: ${scrape.homePage.navLinks.slice(0, 8).map((n) => n.text).join(", ")}
-Store name: ${scrape.storeName}
-
-Generate a complete Shopify layout/theme.liquid file that:
-1. Reproduces the competitor's EXACT header/nav/footer visual design using the HTML above
-2. Makes ALL colors, fonts, and styling match the competitor's screenshot
-3. Includes ALL required Shopify liquid tags in exactly these positions:
-   - {{ 'competitor-clone.css' | asset_url | stylesheet_tag }} in <head>
-   - {{ content_for_header }} in <head> (required by Shopify)
-   - {{ content_for_layout }} inside <main> or <body>
-4. Replace dynamic store name with {{ shop.name }}
-5. Make cart icon link to /cart, account to /account
-6. Remove ALL <script> tags (Shopify theme.liquid doesn't need them here)
-7. Use the competitor's EXACT color scheme, not generic placeholders
-8. Announcement bar: hard-code the text "${scrape.homePage.announcement || "🎉 FESTIVAL SALE DAY | Get 80% OFF Now"}"
-
-Output ONLY the raw theme.liquid code. No explanation. No markdown fences.`;
-
-  const result = await askGemini(ai, prompt, scrape.homePage.screenshot);
-  
-  // Validate it has required Shopify tags
-  let liquid = result;
-  if (!liquid.includes("content_for_layout")) {
-    liquid = liquid.replace(
-      /<\/body>/i,
-      `  {{ content_for_layout }}\n</body>`,
-    );
-  }
-  if (!liquid.includes("content_for_header")) {
-    liquid = liquid.replace(
-      /<\/head>/i,
-      `  {{ content_for_header }}\n  {{ 'competitor-clone.css' | asset_url | stylesheet_tag }}\n</head>`,
-    );
-  }
-  if (!liquid.includes("competitor-clone.css")) {
-    liquid = liquid.replace(
-      /(<\/head>)/i,
-      `  {{ 'competitor-clone.css' | asset_url | stylesheet_tag }}\n$1`,
-    );
-  }
-
-  // Fallback if generation is empty/too short
-  if (liquid.length < 200) {
-    liquid = buildFallbackThemeLiquid(scrape);
-  }
-
-  return liquid;
+// theme.liquid is ALWAYS hardcoded — AI consistently truncates HTML mid-tag.
+// The fallback is higher quality: scraped nav, colors, announcement, valid structure.
+async function generateThemeLiquid(_ai: GoogleGenAI, scrape: FullSiteScrape): Promise<string> {
+  return buildFallbackThemeLiquid(scrape);
 }
 
 // ── 2. CSS ────────────────────────────────────────────────────────────────────
@@ -282,43 +228,107 @@ function buildProductJson(): string {
 // ── Fallbacks ─────────────────────────────────────────────────────────────────
 
 function buildFallbackThemeLiquid(scrape: FullSiteScrape): string {
-  const primary = scrape.homePage.colors.primary;
-  const bg = scrape.homePage.colors.background;
-  const nav = scrape.homePage.navLinks.slice(0, 6)
-    .map((l) => `<a href="${l.href}" style="color:#fff;margin:0 12px;text-decoration:none;font-weight:600;">${l.text}</a>`)
+  // Determine accent color — if primary looks like white/light, use dark navy
+  const rawPrimary = scrape.homePage.colors.primary;
+  const accent = (rawPrimary === "#ffffff" || rawPrimary === "#fff" || rawPrimary === "#f8f9fa") ? "#dd1d1d" : rawPrimary;
+  const announcement = scrape.homePage.announcement || scrape.productPage.announcement || "🎉 FESTIVAL SALE DAY | Get 80% OFF Now";
+
+  // Deduplicate nav links, skip footer/social links
+  const seen = new Set<string>();
+  const navLinks = scrape.homePage.navLinks.filter((l) => {
+    const key = l.text.toLowerCase().trim();
+    if (seen.has(key) || !l.text || l.text.length > 30) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 8);
+
+  const navHtml = navLinks
+    .map((l) => `<a href="${l.href}" class="clone-nav-link">${l.text}</a>`)
     .join("");
 
+  // Footer links (first 4 unique)
+  const footerLinks = navLinks.slice(0, 4)
+    .map((l) => `<a href="${l.href}" style="color:rgba(255,255,255,0.7);text-decoration:none;font-size:13px;">${l.text}</a>`)
+    .join(" &middot; ");
+
   return `<!doctype html>
-<html lang="{{ request.locale.iso_code }}">
+<html class="no-js" lang="{{ request.locale.iso_code }}">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=edge">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>{{ page_title }}{% if current_tags %} &ndash; tagged "{{ current_tags | join: ', ' }}"{% endif %}{% if current_page != 1 %} &ndash; Page {{ current_page }}{% endif %}{% unless page_title contains shop.name %} &ndash; {{ shop.name }}{% endunless %}</title>
+  <link rel="canonical" href="{{ canonical_url }}">
+  <title>{{ page_title }}{% unless page_title contains shop.name %} &ndash; {{ shop.name }}{% endunless %}</title>
   {{ content_for_header }}
   {{ 'competitor-clone.css' | asset_url | stylesheet_tag }}
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700;800;900&display=swap');
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; padding: 0; font-family: 'Open Sans', sans-serif; background: #fff; color: #121212; }
+    .clone-announcement { background: #001D39; color: #fff; text-align: center; padding: 10px 20px; font-weight: 700; font-size: 14px; letter-spacing: 0.3px; }
+    .clone-header { background: #fff; border-bottom: 1px solid #e8e8e8; padding: 0 40px; display: flex; align-items: center; justify-content: space-between; min-height: 70px; position: sticky; top: 0; z-index: 100; box-shadow: 0 2px 12px rgba(0,0,0,0.06); }
+    .clone-logo { color: #001D39; font-size: 22px; font-weight: 900; text-decoration: none; letter-spacing: -0.5px; display: flex; align-items: center; gap: 10px; }
+    .clone-logo img { height: 44px; width: auto; }
+    .clone-nav { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+    .clone-nav-link { color: #001D39; padding: 8px 14px; text-decoration: none; font-weight: 600; font-size: 14px; border-radius: 6px; transition: background 0.15s, color 0.15s; }
+    .clone-nav-link:hover { background: #f0f4ff; color: ${accent}; }
+    .clone-header-actions { display: flex; align-items: center; gap: 16px; }
+    .clone-header-actions a { color: #001D39; text-decoration: none; font-size: 22px; transition: color 0.15s; }
+    .clone-header-actions a:hover { color: ${accent}; }
+    .clone-cart-count { font-size: 12px; font-weight: 700; background: ${accent}; color: #fff; border-radius: 50%; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; margin-left: -6px; vertical-align: top; }
+    #MainContent { min-height: 60vh; }
+    .clone-footer { background: #001D39; color: #fff; padding: 48px 40px 32px; margin-top: 0; }
+    .clone-footer-inner { max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 32px; align-items: start; }
+    .clone-footer-brand { font-size: 20px; font-weight: 900; margin-bottom: 10px; }
+    .clone-footer-desc { font-size: 13px; opacity: 0.7; line-height: 1.6; max-width: 320px; }
+    .clone-footer-links { display: flex; flex-direction: column; gap: 10px; }
+    .clone-footer-bottom { border-top: 1px solid rgba(255,255,255,0.1); margin-top: 32px; padding-top: 20px; text-align: center; font-size: 12px; opacity: 0.5; }
+    @media (max-width: 768px) {
+      .clone-header { padding: 0 16px; flex-wrap: wrap; gap: 8px; }
+      .clone-nav { display: none; }
+      .clone-footer-inner { grid-template-columns: 1fr; }
+    }
+  </style>
 </head>
-<body style="margin:0;padding:0;font-family:'Open Sans',sans-serif;background:${bg};">
+<body>
 
-<div style="background:${primary};color:#fff;text-align:center;padding:10px 20px;font-weight:700;font-size:14px;">
-  ${scrape.homePage.announcement || "🎉 FESTIVAL SALE DAY | Get 80% OFF Now"}
-</div>
+<div class="clone-announcement">${announcement}</div>
 
-<header style="background:#001D39;padding:16px 40px;display:flex;align-items:center;justify-content:space-between;">
-  <div style="color:#fff;font-size:22px;font-weight:800;letter-spacing:-0.5px;">{{ shop.name }}</div>
-  <nav style="display:flex;align-items:center;">${nav}</nav>
-  <div style="display:flex;gap:16px;">
-    <a href="/cart" style="color:#fff;text-decoration:none;">🛒 Cart ({{ cart.item_count }})</a>
-    <a href="/account" style="color:#fff;text-decoration:none;">👤</a>
+<header class="clone-header">
+  <a href="/" class="clone-logo">
+    {%- if settings.logo != blank -%}
+      <img src="{{ settings.logo | image_url: height: 44 }}" alt="{{ shop.name }}" width="auto" height="44">
+    {%- else -%}
+      {{ shop.name }}
+    {%- endif -%}
+  </a>
+  <nav class="clone-nav">${navHtml}</nav>
+  <div class="clone-header-actions">
+    <a href="/account" title="Account">&#128100;</a>
+    <a href="/cart" title="Cart" style="position:relative;">
+      &#128722;{% if cart.item_count > 0 %}<span class="clone-cart-count">{{ cart.item_count }}</span>{% endif %}
+    </a>
   </div>
 </header>
 
-<main id="MainContent" role="main">
-  {{ content_for_layout }}
+<main id="MainContent" role="main" tabindex="-1">
+  {%- if template == 'index' -%}
+    {%- section 'clone-home-hero' -%}
+    {%- section 'clone-home-features' -%}
+  {%- else -%}
+    {{ content_for_layout }}
+  {%- endif -%}
 </main>
 
-<footer style="background:#001D39;color:#fff;padding:40px;text-align:center;margin-top:40px;">
-  <p style="margin:0 0 8px;font-weight:700;">{{ shop.name }}</p>
-  <p style="margin:0;font-size:13px;opacity:0.7;">© {{ 'now' | date: '%Y' }} {{ shop.name }}. All rights reserved.</p>
+<footer class="clone-footer">
+  <div class="clone-footer-inner">
+    <div>
+      <div class="clone-footer-brand">{{ shop.name }}</div>
+      <p class="clone-footer-desc">India's most trusted medical learning platform. Study smarter for MBBS, NEET-PG, USMLE, PLAB &amp; more.</p>
+    </div>
+    <div class="clone-footer-links">${footerLinks}</div>
+  </div>
+  <div class="clone-footer-bottom">&copy; {{ 'now' | date: '%Y' }} {{ shop.name }}. All rights reserved.</div>
 </footer>
 
 </body>
@@ -326,25 +336,67 @@ function buildFallbackThemeLiquid(scrape: FullSiteScrape): string {
 }
 
 function buildFallbackHomeHero(scrape: FullSiteScrape): string {
-  const primary = scrape.homePage.colors.primary;
-  const img = scrape.homePage.images[0] ?? "";
+  const rawPrimary = scrape.homePage.colors.primary;
+  const accent = (rawPrimary === "#ffffff" || rawPrimary === "#fff" || rawPrimary === "#f8f9fa") ? "#dd1d1d" : rawPrimary;
+  // Use the best product image (prefer product-specific ones)
+  const img = scrape.productPage.productImages[0] || scrape.homePage.images.find((u) => u.includes("product") || u.includes("medical") || u.includes("note")) || scrape.homePage.images[0] || "";
+  // Skip nav-like section headings (single words or UI/CSS-looking strings)
+  const NAV_HEADINGS = new Set([
+    "menu", "home", "cart", "search", "login", "account", "nav", "navigation",
+    "close", "open", "back", "next", "prev", "shop", "store", "blog", "contact",
+    "about", "faq", "faqs", "catalog", "collection",
+  ]);
+  const looksLikeCSSOrNav = (s: string): boolean => {
+    const lower = s.toLowerCase().trim();
+    if (NAV_HEADINGS.has(lower)) return true;               // exact nav match
+    if (/[{};]/.test(s) || /\bpx\b/.test(s)) return true;  // CSS syntax
+    if (s.split(/\s+/).length < 2) return true;             // single word
+    if (/^(header|footer|nav|div|span|img|ul|li|a)\b/i.test(s)) return true; // HTML tag-like
+    return false;
+  };
+  const heroSection = scrape.homePage.sections.find((s) => !looksLikeCSSOrNav(s.heading));
+  // Title: prefer heroSection, then productTitle, then page title
+  const rawTitle = heroSection?.heading || scrape.productPage.productTitle || scrape.homePage.title?.replace(/[-|–].*/,"").trim() || "";
+  const title = looksLikeCSSOrNav(rawTitle) || !rawTitle
+    ? "India's Most Trusted Medical Learning Platform"
+    : rawTitle;
+  // Sanitize subtitle — use heroSection html, strip all style/script/tags, reject CSS
+  const cleanHtml = (html: string) => html
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const rawSubtitle = cleanHtml(heroSection?.html ?? scrape.homePage.sections[1]?.html ?? "").slice(0, 300);
+  const looksLikeCSS = /[{};]/.test(rawSubtitle) || /\bpx\b/.test(rawSubtitle) || rawSubtitle.length < 20 || looksLikeCSSOrNav(rawSubtitle.split(/\s+/).slice(0,3).join(" "));
+  const subtitle = looksLikeCSS
+    ? "Professionally written, exam-focused notes covering all MBBS subjects. Clear concepts, high-yield facts, and structured content."
+    : rawSubtitle.slice(0, 180);
 
   return `<style>
-.clone-hero { background: linear-gradient(135deg, #001D39 0%, #002a5a 100%); color: #fff; padding: 80px 40px; text-align: center; }
-.clone-hero h1 { font-size: clamp(2rem, 5vw, 4rem); font-weight: 900; margin: 0 0 20px; line-height: 1.1; }
-.clone-hero p { font-size: 1.3rem; opacity: 0.9; margin: 0 0 32px; }
-.clone-hero .badge { display: inline-block; background: ${primary}; color: #fff; border-radius: 50px; padding: 10px 28px; font-weight: 700; font-size: 1rem; margin-bottom: 24px; }
-.clone-hero .cta { display: inline-block; background: ${primary}; color: #fff; padding: 18px 48px; border-radius: 12px; font-size: 1.1rem; font-weight: 800; text-decoration: none; transition: transform 0.2s; }
-.clone-hero .cta:hover { transform: translateY(-2px); }
-${img ? `.clone-hero-img { width: 100%; max-width: 500px; border-radius: 16px; margin: 40px auto 0; display: block; box-shadow: 0 30px 80px rgba(0,0,0,0.4); }` : ""}
+.clone-hero { background: linear-gradient(160deg, #001D39 0%, #002952 60%, #001D39 100%); color: #fff; padding: 72px 40px 80px; text-align: center; position: relative; overflow: hidden; }
+.clone-hero::before { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at 70% 50%, rgba(221,29,29,0.08) 0%, transparent 60%); pointer-events: none; }
+.clone-hero-inner { max-width: 820px; margin: 0 auto; position: relative; }
+.clone-hero-badge { display: inline-block; background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.25); color: #fff; border-radius: 50px; padding: 8px 24px; font-weight: 700; font-size: 0.88rem; letter-spacing: 0.5px; margin-bottom: 28px; }
+.clone-hero h1 { font-size: clamp(2.2rem, 5.5vw, 3.8rem); font-weight: 900; margin: 0 0 20px; line-height: 1.1; letter-spacing: -1px; }
+.clone-hero p { font-size: 1.15rem; opacity: 0.88; margin: 0 auto 36px; max-width: 600px; line-height: 1.65; }
+.clone-hero-cta { display: inline-flex; align-items: center; gap: 10px; background: ${accent}; color: #fff; padding: 18px 48px; border-radius: 14px; font-size: 1.05rem; font-weight: 800; text-decoration: none; transition: transform 0.2s, box-shadow 0.2s; box-shadow: 0 8px 32px rgba(0,0,0,0.3); }
+.clone-hero-cta:hover { transform: translateY(-3px); box-shadow: 0 14px 40px rgba(0,0,0,0.4); }
+.clone-hero-img-wrap { margin: 48px auto 0; max-width: 560px; }
+.clone-hero-img { width: 100%; border-radius: 20px; box-shadow: 0 40px 100px rgba(0,0,0,0.5); transform: perspective(1000px) rotateX(2deg); }
+.clone-hero-trust { margin-top: 32px; font-size: 0.85rem; opacity: 0.65; }
+@media (max-width: 640px) { .clone-hero { padding: 48px 20px 56px; } }
 </style>
 
 <section class="clone-hero">
-  <div class="badge">MBBS | NEET-PG | FMGE | NEXT | USMLE | PLAB</div>
-  <h1>${scrape.productPage.productTitle || "Your Entire Medical Syllabus — Simplified"}</h1>
-  <p>Study faster and score higher. All ${scrape.productPage.bundleItems.length || 21} subjects in one bundle.</p>
-  <a href="/collections/all" class="cta">instant Donwload pdf</a>
-  ${img ? `<img src="${img}" alt="Product" class="clone-hero-img" loading="lazy">` : ""}
+  <div class="clone-hero-inner">
+    <div class="clone-hero-badge">Must have for All Medical / MBBS | FMGE | NEXT | USMLE | PLAB | NEET-PG</div>
+    <h1>${title}</h1>
+    <p>${subtitle}</p>
+    <a href="/collections/all" class="clone-hero-cta">instant Donwload pdf &#8594;</a>
+    ${img ? `<div class="clone-hero-img-wrap"><img src="${img}" alt="Medical Notes" class="clone-hero-img" loading="lazy"></div>` : ""}
+    <p class="clone-hero-trust">Trusted by 50,000+ medical students worldwide &bull; ${scrape.productPage.bundleItems.length || 21} subjects included</p>
+  </div>
 </section>
 
 {% schema %}
@@ -472,6 +524,28 @@ function buildFallbackProductSection(scrape: FullSiteScrape): string {
 
 // ── Main export ───────────────────────────────────────────────────────────────
 
+// Boss's Law: locale file with CTA overrides — bundled in initial push so no
+// separate CLI locale-push call is needed (which was hanging on the live-theme prompt).
+function buildLocaleJson(): string {
+  return JSON.stringify({
+    general: { title_tag: "{{ page_title }} – {{ shop.name }}" },
+    products: {
+      product: {
+        add_to_cart: "instant Donwload pdf",
+        buy_it_now: "instant Donwload pdf",
+        sold_out: "Sold Out",
+        unavailable: "Unavailable",
+      },
+    },
+    cart: {
+      general: {
+        title: "Your Cart",
+        checkout: "Checkout",
+      },
+    },
+  }, null, 2);
+}
+
 export async function generateThemeFiles(scrape: FullSiteScrape): Promise<GeneratedThemeFiles> {
   const ai = getGemini();
 
@@ -492,5 +566,6 @@ export async function generateThemeFiles(scrape: FullSiteScrape): Promise<Genera
     "sections/clone-product-main.liquid": productMain,
     "templates/index.json": buildIndexJson(),
     "templates/product.json": buildProductJson(),
+    "locales/en.default.json": buildLocaleJson(),
   };
 }
