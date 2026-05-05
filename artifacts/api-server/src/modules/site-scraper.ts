@@ -20,6 +20,10 @@ export interface PageCapture {
   title: string;
   cssVariables: string; // raw :root { --var: val; } blob
   computedBodyCss: string; // body computed styles
+  reviews: Array<{ author: string; text: string; rating: number }>;
+  faqs: Array<{ q: string; a: string }>;
+  socialLinks: { youtube: string; tiktok: string; instagram: string; facebook: string };
+  brandName: string; // extracted brand/store name
 }
 
 export interface ProductPageCapture extends PageCapture {
@@ -30,6 +34,8 @@ export interface ProductPageCapture extends PageCapture {
   bundleItems: string[];
   ctaTexts: string[];
   productImages: string[];
+  reviewCount: string;
+  avgRating: string;
 }
 
 export interface FullSiteScrape {
@@ -160,7 +166,7 @@ async function capturePage(page: Page, url: string): Promise<PageCapture> {
 
     // ── Announcement bar ──
     const announcementEl = document.querySelector<HTMLElement>(
-      ".announcement-bar, .announcement-bar__message, [class*='announcement'], [class*='banner-top']"
+      ".announcement-bar, .announcement-bar__message, [class*='announcement'], [class*='banner-top'], [class*='promo-bar']"
     );
     let announcement = "";
     if (announcementEl) {
@@ -168,6 +174,65 @@ async function capturePage(page: Page, url: string): Promise<PageCapture> {
       clone.querySelectorAll("script, style, noscript").forEach((s) => s.remove());
       announcement = (clone.innerText || "").replace(/\s+/g, " ").trim().slice(0, 300);
     }
+
+    // ── Brand name ──
+    let brandName = "";
+    const logoEl = document.querySelector<HTMLElement>(
+      ".logo, .site-logo, [class*='logo'], header .brand, [class*='brand-name'], [class*='store-name']"
+    );
+    if (logoEl) {
+      const img = logoEl.querySelector("img");
+      brandName = img?.getAttribute("alt") || logoEl.textContent?.trim() || "";
+    }
+    if (!brandName) {
+      const titleMatch = document.title.match(/^([^–\-|]+)/);
+      brandName = titleMatch?.[1]?.trim() || "";
+    }
+    brandName = brandName.slice(0, 50);
+
+    // ── Reviews / Testimonials ──
+    const reviews: Array<{ author: string; text: string; rating: number }> = [];
+    document.querySelectorAll<HTMLElement>(
+      "[class*='review'], [class*='testimonial'], [class*='rating-item'], [class*='comment']"
+    ).forEach((el) => {
+      const textEl = el.querySelector<HTMLElement>("[class*='text'], [class*='content'], [class*='body'], p, blockquote");
+      const authorEl = el.querySelector<HTMLElement>("[class*='author'], [class*='name'], [class*='customer'], cite, strong");
+      const text = textEl?.textContent?.trim() || el.textContent?.trim() || "";
+      const author = authorEl?.textContent?.trim() || "Verified Customer";
+      const filledStars = el.querySelectorAll("[class*='star'][class*='fill'], [class*='star'][class*='active'], [class*='star-full']").length;
+      const rating = filledStars || 5;
+      if (text.length > 20 && text.length < 500) {
+        reviews.push({ author: author.slice(0, 60), text: text.slice(0, 300), rating });
+      }
+    });
+
+    // ── FAQ ──
+    const faqs: Array<{ q: string; a: string }> = [];
+    document.querySelectorAll<HTMLElement>(
+      "[class*='faq'], [class*='accordion'], details, [class*='collapse']"
+    ).forEach((el) => {
+      const qEl = el.querySelector<HTMLElement>(
+        "[class*='question'], [class*='title'], [class*='trigger'], summary, button, h3, h4"
+      );
+      const aEl = el.querySelector<HTMLElement>(
+        "[class*='answer'], [class*='content'], [class*='body'], [class*='panel'], p"
+      );
+      const q = qEl?.textContent?.trim() || "";
+      const a = aEl?.textContent?.trim() || "";
+      if (q.length > 10 && q.length < 200 && a.length > 10) {
+        faqs.push({ q: q.slice(0, 180), a: a.slice(0, 400) });
+      }
+    });
+
+    // ── Social media links ──
+    const socialLinks = { youtube: "", tiktok: "", instagram: "", facebook: "" };
+    document.querySelectorAll<HTMLAnchorElement>("a[href]").forEach((a) => {
+      const href = a.href || "";
+      if (href.includes("youtube.com") || href.includes("youtu.be")) socialLinks.youtube = href;
+      else if (href.includes("tiktok.com")) socialLinks.tiktok = href;
+      else if (href.includes("instagram.com")) socialLinks.instagram = href;
+      else if (href.includes("facebook.com")) socialLinks.facebook = href;
+    });
 
     // ── Header HTML ──
     const headerEl = document.querySelector<HTMLElement>(
@@ -244,6 +309,10 @@ async function capturePage(page: Page, url: string): Promise<PageCapture> {
         fontFamily: bodyStyle.fontFamily,
         fontSize: bodyStyle.fontSize,
       }),
+      reviews: reviews.slice(0, 8),
+      faqs: faqs.slice(0, 8),
+      socialLinks,
+      brandName,
     };
   }, url);
 
@@ -273,6 +342,10 @@ async function capturePage(page: Page, url: string): Promise<PageCapture> {
     title: extracted.title,
     cssVariables: extracted.cssVariables,
     computedBodyCss: extracted.computedBodyCss,
+    reviews: extracted.reviews,
+    faqs: extracted.faqs,
+    socialLinks: extracted.socialLinks,
+    brandName: extracted.brandName,
   };
 }
 
@@ -328,6 +401,17 @@ async function captureProductExtras(page: Page, base: PageCapture): Promise<Prod
       if (src && src.startsWith("http")) productImages.push(src);
     });
 
+    // Review count and rating
+    const reviewCountEl = document.querySelector<HTMLElement>(
+      "[class*='review-count'], [class*='rating-count'], [class*='reviews-count']"
+    );
+    const reviewCount = reviewCountEl?.textContent?.trim().match(/\d+/)?.[0] || "";
+
+    const avgRatingEl = document.querySelector<HTMLElement>(
+      "[class*='rating-value'], [class*='avg-rating'], [itemprop='ratingValue']"
+    );
+    const avgRating = avgRatingEl?.textContent?.trim().match(/[\d.]+/)?.[0] || "4.9";
+
     return {
       productTitle,
       productPrice,
@@ -336,6 +420,8 @@ async function captureProductExtras(page: Page, base: PageCapture): Promise<Prod
       bundleItems: bundleItems.slice(0, 40),
       ctaTexts: ctaTexts.slice(0, 10),
       productImages: [...new Set(productImages)].slice(0, 20),
+      reviewCount,
+      avgRating,
     };
   });
 
