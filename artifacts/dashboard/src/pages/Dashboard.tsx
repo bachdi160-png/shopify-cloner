@@ -408,11 +408,13 @@ function ComparePanel({
     setComparePhase("fixing");
 
     try {
+      // Strip screenshotClone to reduce payload (server only needs screenshotOriginal for AI fix)
+      const reportForFix = { ...report, screenshotClone: "" };
       const res = await fetch("/api/compare-fix", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          report,
+          report: reportForFix,
           themeFiles: currentThemeFiles,
           storeUrl,
           themeId,
@@ -462,11 +464,12 @@ function ComparePanel({
     };
 
     try {
+      const reportForFix = { ...singleCatReport, screenshotClone: "" };
       const res = await fetch("/api/compare-fix", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          report: singleCatReport,
+          report: reportForFix,
           themeFiles: currentThemeFiles,
           storeUrl,
           themeId,
