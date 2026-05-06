@@ -41,7 +41,30 @@ interface ApproveResult {
   productUrl: string;
 }
 
+interface CategoryScore {
+  score: number;
+  matched: string;
+  gaps: string;
+  fix: string;
+}
+
+interface ComparisonReport {
+  originalUrl: string;
+  cloneUrl: string;
+  overallScore: number;
+  grade: "S" | "A" | "B" | "C" | "D" | "F";
+  categories: Record<string, CategoryScore>;
+  criticalMissing: string[];
+  topPriorities: string[];
+  screenshotOriginal: string;
+  screenshotClone: string;
+  needsAutoFix: boolean;
+  lowScoreCategories: string[];
+  timestamp: number;
+}
+
 type Phase = "idle" | "scanning" | "staged" | "approving" | "done" | "error";
+type ComparePhase = "idle" | "running" | "done" | "fixing" | "fix-done";
 
 // ── Toast ─────────────────────────────────────────────────────────────────────
 
@@ -201,12 +224,461 @@ function ScanningProgress() {
   );
 }
 
+// ── Score Ring ────────────────────────────────────────────────────────────────
+
+function ScoreRing({ score, size = 120 }: { score: number; size?: number }) {
+  const r = (size / 2) - 10;
+  const circ = 2 * Math.PI * r;
+  const dash = (score / 100) * circ;
+  const color = score >= 90 ? "#10b981" : score >= 75 ? "#f59e0b" : score >= 55 ? "#f97316" : "#ef4444";
+  const grade = score >= 95 ? "S" : score >= 88 ? "A" : score >= 78 ? "B" : score >= 65 ? "C" : score >= 50 ? "D" : "F";
+
+  return (
+    <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
+      <svg width={size} height={size} className="rotate-[-90deg]">
+        <circle cx={size/2} cy={size/2} r={r} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="10" />
+        <circle
+          cx={size/2} cy={size/2} r={r}
+          fill="none" stroke={color} strokeWidth="10"
+          strokeDasharray={`${dash} ${circ - dash}`}
+          strokeLinecap="round"
+          style={{ transition: "stroke-dasharray 1s ease" }}
+        />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="font-black text-foreground" style={{ fontSize: size * 0.22 }}>{score}</span>
+        <span className="font-bold" style={{ fontSize: size * 0.13, color }}>{grade}</span>
+      </div>
+    </div>
+  );
+}
+
+// ── Category Card ─────────────────────────────────────────────────────────────
+
+const CATEGORY_META: Record<string, { icon: string; label: string }> = {
+  announcementBar: { icon: "📢", label: "Announcement Bar" },
+  header: { icon: "🧭", label: "Header / Nav" },
+  hero: { icon: "🦸", label: "Hero Section" },
+  socialProof: { icon: "⭐", label: "Social Proof Bar" },
+  features: { icon: "✨", label: "Features Section" },
+  products: { icon: "🛍️", label: "Products Grid" },
+  testimonials: { icon: "💬", label: "Testimonials" },
+  faq: { icon: "❓", label: "FAQ Accordion" },
+  cta: { icon: "🎯", label: "CTA Banner" },
+  footer: { icon: "🦶", label: "Footer" },
+  colors: { icon: "🎨", label: "Color Palette" },
+  typography: { icon: "🔤", label: "Typography" },
+  layout: { icon: "📐", label: "Overall Layout" },
+};
+
+function CategoryCard({
+  catKey, cat, isLow, onFix, fixing,
+}: {
+  catKey: string;
+  cat: CategoryScore;
+  isLow: boolean;
+  onFix?: () => void;
+  fixing?: boolean;
+}) {
+  const [expanded, setExpanded] = useState(isLow);
+  const meta = CATEGORY_META[catKey] ?? { icon: "🔧", label: catKey };
+  const color = cat.score >= 90 ? "text-emerald-400" : cat.score >= 75 ? "text-amber-400" : "text-red-400";
+  const barColor = cat.score >= 90 ? "bg-emerald-500" : cat.score >= 75 ? "bg-amber-500" : "bg-red-500";
+  const borderColor = cat.score >= 90 ? "border-emerald-800/30" : cat.score >= 75 ? "border-amber-800/30" : "border-red-900/40";
+  const bgColor = cat.score >= 90 ? "" : cat.score >= 75 ? "bg-amber-900/5" : "bg-red-950/10";
+
+  return (
+    <div className={`border rounded-xl overflow-hidden transition-all ${borderColor} ${bgColor}`}>
+      <button
+        onClick={() => setExpanded((e) => !e)}
+        className="w-full flex items-center gap-3 px-4 py-3 hover:bg-white/5 text-left transition-all"
+      >
+        <span className="text-lg shrink-0">{meta.icon}</span>
+        <span className="flex-1 text-sm font-semibold text-foreground">{meta.label}</span>
+        <div className="flex items-center gap-3">
+          <div className="w-24 h-1.5 bg-white/10 rounded-full overflow-hidden">
+            <div className={`h-full rounded-full ${barColor}`} style={{ width: `${cat.score}%` }} />
+          </div>
+          <span className={`text-sm font-bold tabular-nums ${color} w-8 text-right`}>{cat.score}</span>
+          <span className="text-xs text-muted-foreground">{expanded ? "▲" : "▼"}</span>
+        </div>
+      </button>
+      {expanded && (
+        <div className="px-4 pb-4 space-y-3 border-t border-border/50">
+          {cat.matched && (
+            <div>
+              <p className="text-xs font-semibold text-emerald-400 mt-3 mb-1">✅ What Matches</p>
+              <p className="text-xs text-muted-foreground leading-relaxed">{cat.matched}</p>
+            </div>
+          )}
+          {cat.gaps && (
+            <div>
+              <p className="text-xs font-semibold text-red-400 mb-1">⚠️ Gaps Found</p>
+              <p className="text-xs text-muted-foreground leading-relaxed">{cat.gaps}</p>
+            </div>
+          )}
+          {cat.fix && (
+            <div>
+              <p className="text-xs font-semibold text-blue-400 mb-1">🔧 How to Fix</p>
+              <p className="text-xs text-muted-foreground leading-relaxed">{cat.fix}</p>
+            </div>
+          )}
+          {isLow && onFix && (
+            <button
+              onClick={(e) => { e.stopPropagation(); onFix(); }}
+              disabled={fixing}
+              className="flex items-center gap-2 text-xs font-bold px-3 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-lg transition-all"
+            >
+              {fixing ? <><Spinner size="sm" /> Fixing…</> : "⚡ Auto-Fix This Section"}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Compare Panel ─────────────────────────────────────────────────────────────
+
+function ComparePanel({
+  originalUrl,
+  cloneUrl,
+  themeFiles,
+  storeUrl,
+  themeId,
+  push: pushToast,
+}: {
+  originalUrl: string;
+  cloneUrl: string;
+  themeFiles: Record<string, string>;
+  storeUrl: string;
+  themeId: string;
+  push: (msg: string, type?: "success" | "error" | "info") => void;
+}) {
+  const [comparePhase, setComparePhase] = useState<ComparePhase>("idle");
+  const [report, setReport] = useState<ComparisonReport | null>(null);
+  const [fixingAll, setFixingAll] = useState(false);
+  const [fixingCat, setFixingCat] = useState<string | null>(null);
+  const [currentThemeFiles, setCurrentThemeFiles] = useState(themeFiles);
+  const [compareStep, setCompareStep] = useState(0);
+
+  const COMPARE_STEPS = [
+    { icon: "📸", label: "Screenshotting Original Site", sublabel: "Puppeteer captures full viewport" },
+    { icon: "📸", label: "Screenshotting Your Clone", sublabel: "Puppeteer captures your Shopify store" },
+    { icon: "🤖", label: "Gemini Vision A-to-Z Analysis", sublabel: "Comparing every element, color, font, layout" },
+    { icon: "📊", label: "Generating Score Report", sublabel: "Scoring 13 categories, finding gaps" },
+  ];
+
+  async function handleCompare() {
+    setComparePhase("running");
+    setCompareStep(0);
+    setReport(null);
+
+    const stepTimer = setInterval(() => setCompareStep((s) => Math.min(s + 1, COMPARE_STEPS.length - 1)), 12000);
+
+    try {
+      const res = await fetch("/api/compare", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ originalUrl, cloneUrl }),
+      });
+      const data = (await res.json()) as { success?: boolean; report?: ComparisonReport; error?: string };
+      if (!res.ok || !data.success || !data.report) throw new Error(data.error ?? `HTTP ${res.status}`);
+      setReport(data.report);
+      setComparePhase("done");
+      const score = data.report.overallScore;
+      pushToast(
+        score >= 90 ? `🎉 Excellent! ${score}/100 — Grade ${data.report.grade}` :
+        score >= 75 ? `📊 Score: ${score}/100 — Grade ${data.report.grade}. Auto-Fix recommended.` :
+        `⚠️ Score: ${score}/100 — Grade ${data.report.grade}. Run Auto-Fix to improve.`,
+        score >= 90 ? "success" : "info",
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setComparePhase("idle");
+      pushToast(`Comparison failed: ${msg.slice(0, 80)}`, "error");
+    } finally {
+      clearInterval(stepTimer);
+    }
+  }
+
+  async function handleAutoFixAll() {
+    if (!report) return;
+    setFixingAll(true);
+    setComparePhase("fixing");
+
+    try {
+      const res = await fetch("/api/compare-fix", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          report,
+          themeFiles: currentThemeFiles,
+          storeUrl,
+          themeId,
+          reCompare: true,
+        }),
+      });
+      const data = (await res.json()) as {
+        success?: boolean;
+        fixedFiles?: string[];
+        newReport?: ComparisonReport;
+        error?: string;
+      };
+      if (!res.ok || !data.success) throw new Error(data.error ?? `HTTP ${res.status}`);
+
+      // Merge patched files into current state
+      if (data.fixedFiles && data.fixedFiles.length > 0) {
+        pushToast(`✅ Fixed ${data.fixedFiles.length} files: ${data.fixedFiles.slice(0, 3).join(", ")}`, "success");
+      }
+
+      if (data.newReport) {
+        setReport(data.newReport);
+        setComparePhase("fix-done");
+        const improvement = data.newReport.overallScore - report.overallScore;
+        pushToast(
+          `🚀 Re-comparison: ${data.newReport.overallScore}/100 (+${improvement} points) — Grade ${data.newReport.grade}`,
+          "success",
+        );
+      } else {
+        setComparePhase("done");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      pushToast(`Auto-fix failed: ${msg.slice(0, 80)}`, "error");
+      setComparePhase("done");
+    } finally {
+      setFixingAll(false);
+    }
+  }
+
+  async function handleFixCategory(catKey: string) {
+    if (!report) return;
+    setFixingCat(catKey);
+
+    const singleCatReport = {
+      ...report,
+      lowScoreCategories: [catKey],
+    };
+
+    try {
+      const res = await fetch("/api/compare-fix", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          report: singleCatReport,
+          themeFiles: currentThemeFiles,
+          storeUrl,
+          themeId,
+          reCompare: false,
+        }),
+      });
+      const data = (await res.json()) as { success?: boolean; fixedFiles?: string[]; error?: string };
+      if (!res.ok || !data.success) throw new Error(data.error ?? `HTTP ${res.status}`);
+      if (data.fixedFiles && data.fixedFiles.length > 0) {
+        setCurrentThemeFiles((prev) => ({ ...prev }));
+        pushToast(`✅ Fixed: ${data.fixedFiles!.join(", ")}`, "success");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      pushToast(`Fix failed: ${msg.slice(0, 80)}`, "error");
+    } finally {
+      setFixingCat(null);
+    }
+  }
+
+  if (comparePhase === "idle" || !report) {
+    return (
+      <div className="bg-card border border-border rounded-xl p-6 space-y-4">
+        <div className="flex items-start gap-4">
+          <div className="w-12 h-12 rounded-xl bg-violet-900/40 border border-violet-700/40 flex items-center justify-center text-2xl shrink-0">
+            🔬
+          </div>
+          <div className="flex-1">
+            <h3 className="font-bold text-foreground text-base">AI Clone Comparison Engine</h3>
+            <p className="text-sm text-muted-foreground mt-1">
+              Gemini Vision takes screenshots of both sites and compares <strong>every element A-to-Z</strong> —
+              colors, fonts, hero DNA, social proof, layout, CTAs, footer — and scores each category 0–100.
+              Anything under 87% gets auto-patched.
+            </p>
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-3 text-center text-xs text-muted-foreground">
+          <div className="bg-background border border-border rounded-lg p-3">
+            <p className="text-lg mb-1">📸</p><p>Dual Screenshots</p>
+          </div>
+          <div className="bg-background border border-border rounded-lg p-3">
+            <p className="text-lg mb-1">🤖</p><p>Gemini Vision</p>
+          </div>
+          <div className="bg-background border border-border rounded-lg p-3">
+            <p className="text-lg mb-1">⚡</p><p>Auto-Fix Gaps</p>
+          </div>
+        </div>
+        {comparePhase === "running" && (
+          <div className="space-y-2">
+            {COMPARE_STEPS.map((s, i) => (
+              <div key={i} className={`flex items-center gap-3 px-4 py-3 rounded-lg border transition-all ${
+                i < compareStep ? "bg-emerald-900/20 border-emerald-700/40"
+                : i === compareStep ? "bg-violet-900/20 border-violet-700/40"
+                : "bg-background border-border opacity-40"}`}>
+                <span className="text-lg">{s.icon}</span>
+                <div className="flex-1">
+                  <p className="text-sm font-semibold text-foreground">{s.label}</p>
+                  <p className="text-xs text-muted-foreground">{s.sublabel}</p>
+                </div>
+                <span>{i < compareStep ? "✅" : i === compareStep ? <Spinner size="sm" /> : "⏳"}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        <button
+          onClick={() => void handleCompare()}
+          disabled={comparePhase === "running"}
+          className="w-full flex items-center justify-center gap-2 py-3.5 bg-violet-600 hover:bg-violet-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-bold rounded-xl transition-all shadow-lg shadow-violet-900/40"
+        >
+          {comparePhase === "running"
+            ? <><Spinner size="sm" /> AI Comparing Both Sites…</>
+            : <><span>🔬</span> Run AI Comparison (A-to-Z Deep Scan)</>}
+        </button>
+      </div>
+    );
+  }
+
+  const sortedCats = Object.entries(report.categories).sort(([, a], [, b]) => a.score - b.score);
+  const lowCount = report.lowScoreCategories.length;
+  const scoreColor = report.overallScore >= 90 ? "text-emerald-400" : report.overallScore >= 75 ? "text-amber-400" : "text-red-400";
+
+  return (
+    <div className="space-y-4 fade-in">
+      {/* Header score card */}
+      <div className="bg-card border border-border rounded-xl p-6">
+        <div className="flex items-center gap-6">
+          <ScoreRing score={report.overallScore} size={130} />
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 mb-1">
+              <h3 className="font-black text-foreground text-xl">AI Comparison Report</h3>
+              <span className={`text-xs font-bold px-2 py-0.5 rounded-full border ${
+                report.overallScore >= 90 ? "bg-emerald-900/40 border-emerald-700/40 text-emerald-300"
+                : report.overallScore >= 75 ? "bg-amber-900/40 border-amber-700/40 text-amber-300"
+                : "bg-red-900/40 border-red-700/40 text-red-300"}`}>
+                Grade {report.grade}
+              </span>
+            </div>
+            <p className={`text-3xl font-black ${scoreColor} mb-2`}>{report.overallScore}<span className="text-lg font-normal text-muted-foreground">/100</span></p>
+            <p className="text-xs text-muted-foreground">
+              {lowCount === 0 ? "🎉 All categories match! Elite clone." :
+               `${lowCount} categor${lowCount === 1 ? "y" : "ies"} need fixing to reach 95%+`}
+            </p>
+          </div>
+          <div className="flex flex-col gap-2 shrink-0">
+            <button
+              onClick={() => void handleCompare()}
+              disabled={comparePhase === "running" || comparePhase === "fixing"}
+              className="flex items-center gap-2 px-4 py-2 text-xs font-bold bg-card border border-border hover:border-violet-600 rounded-lg transition-all disabled:opacity-50"
+            >
+              🔄 Re-Scan
+            </button>
+            {lowCount > 0 && (
+              <button
+                onClick={() => void handleAutoFixAll()}
+                disabled={fixingAll || comparePhase === "fixing"}
+                className="flex items-center gap-2 px-4 py-2 text-xs font-bold bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white rounded-lg transition-all"
+              >
+                {fixingAll ? <><Spinner size="sm" /> Fixing…</> : `⚡ Auto-Fix All (${lowCount})`}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Critical missing */}
+        {report.criticalMissing.length > 0 && (
+          <div className="mt-4 bg-red-950/20 border border-red-900/30 rounded-lg px-4 py-3">
+            <p className="text-xs font-bold text-red-400 mb-2">🚨 Critical Missing Elements</p>
+            <div className="flex flex-wrap gap-2">
+              {report.criticalMissing.map((item, i) => (
+                <span key={i} className="text-xs bg-red-900/30 border border-red-800/30 text-red-300 px-2 py-1 rounded-md">{item}</span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Top priorities */}
+        {report.topPriorities.length > 0 && (
+          <div className="mt-3 bg-blue-950/20 border border-blue-900/30 rounded-lg px-4 py-3">
+            <p className="text-xs font-bold text-blue-400 mb-2">🎯 Top Priorities</p>
+            <ol className="space-y-1">
+              {report.topPriorities.slice(0, 3).map((p, i) => (
+                <li key={i} className="text-xs text-muted-foreground flex gap-2">
+                  <span className="text-blue-400 font-bold shrink-0">{i + 1}.</span>
+                  <span>{p}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+      </div>
+
+      {/* Side-by-side screenshots */}
+      {report.screenshotOriginal && report.screenshotClone && (
+        <div className="grid grid-cols-2 gap-3">
+          <div className="bg-card border border-border rounded-xl overflow-hidden">
+            <p className="text-xs font-bold text-muted-foreground px-3 py-2 border-b border-border">
+              📸 ORIGINAL (target)
+            </p>
+            <img src={`data:image/jpeg;base64,${report.screenshotOriginal}`} alt="Original" className="w-full" />
+          </div>
+          <div className="bg-card border border-border rounded-xl overflow-hidden">
+            <p className="text-xs font-bold text-muted-foreground px-3 py-2 border-b border-border">
+              🏪 YOUR CLONE
+            </p>
+            <img src={`data:image/jpeg;base64,${report.screenshotClone}`} alt="Clone" className="w-full" />
+          </div>
+        </div>
+      )}
+
+      {/* Category breakdown */}
+      <div className="bg-card border border-border rounded-xl p-5">
+        <h4 className="font-bold text-foreground text-sm uppercase tracking-wider mb-4">
+          📊 Category Breakdown — {sortedCats.length} Elements Analyzed
+        </h4>
+        <div className="space-y-2">
+          {sortedCats.map(([key, cat]) => (
+            <CategoryCard
+              key={key}
+              catKey={key}
+              cat={cat}
+              isLow={cat.score < 87}
+              onFix={() => void handleFixCategory(key)}
+              fixing={fixingCat === key}
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* Fix-done status */}
+      {comparePhase === "fix-done" && (
+        <div className="bg-emerald-900/20 border border-emerald-700/40 rounded-xl p-5 text-center">
+          <p className="text-2xl mb-2">🚀</p>
+          <p className="font-bold text-emerald-300">Auto-Fix Complete!</p>
+          <p className="text-sm text-muted-foreground mt-1">
+            New score: <strong className="text-emerald-400">{report.overallScore}/100</strong> — Grade <strong className="text-emerald-400">{report.grade}</strong>
+          </p>
+          <button
+            onClick={() => void handleCompare()}
+            className="mt-3 px-4 py-2 text-sm font-bold bg-emerald-700 hover:bg-emerald-600 text-white rounded-lg transition-all"
+          >
+            🔄 Run Full Comparison Again
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Main Dashboard ────────────────────────────────────────────────────────────
 
 const TARGET_STORE = "az2fjs-ch.myshopify.com";
-// Staging theme: must be UNPUBLISHED. Pipeline pushes here then auto-publishes it live.
-// Current rotation: Horizon=unpublished, shrine-pro=unpublished, Ride=unpublished
-const THEME_ID = "158775705833"; // Horizon — unpublished staging theme (Ride is now live)
+const THEME_ID = "158775705833";
 
 export default function Dashboard() {
   const { toasts, push } = useToast();
@@ -271,6 +743,14 @@ export default function Dashboard() {
     }
   }
 
+  // Derive the home URL from productUrl for comparison
+  const originalHomeUrl = (() => {
+    try {
+      const u = new URL(productUrl);
+      return `${u.protocol}//${u.hostname}/`;
+    } catch { return ""; }
+  })();
+
   return (
     <div className="min-h-screen bg-background text-foreground">
       <ToastContainer toasts={toasts} />
@@ -282,7 +762,7 @@ export default function Dashboard() {
           <div>
             <h1 className="text-base font-bold text-foreground leading-none">Shopify Website Cloner</h1>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Scan Home + Product → AI Vision → Generate Liquid Templates → Push Live
+              Scan Home + Product → AI Vision → Generate Liquid Templates → Push Live → Compare & Fix
             </p>
           </div>
           <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
@@ -363,7 +843,6 @@ export default function Dashboard() {
               ))}
             </div>
 
-            {/* Announcement bar */}
             {staged.scrape.announcement && (
               <div className="bg-yellow-900/20 border border-yellow-700/40 rounded-xl px-5 py-3 flex items-center gap-3">
                 <span>📢</span>
@@ -374,7 +853,6 @@ export default function Dashboard() {
               </div>
             )}
 
-            {/* Two-column: home + product */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <Card title="🏠 Home Page — Scraped" badge={
                 <span className="text-xs bg-blue-900/40 border border-blue-700/40 text-blue-300 px-2 py-0.5 rounded">{staged.scrape.homeSections.length} sections</span>
@@ -437,7 +915,6 @@ export default function Dashboard() {
               </Card>
             </div>
 
-            {/* Generated Theme Files */}
             <Card title="💧 Generated Shopify Liquid Theme Files" badge={
               <span className="text-xs bg-purple-900/40 border border-purple-700/40 text-purple-300 px-2 py-0.5 rounded">
                 {Object.keys(staged.themeFiles).length} files — will replace theme
@@ -458,7 +935,6 @@ export default function Dashboard() {
               </div>
             </Card>
 
-            {/* Boss's Law */}
             <div className="bg-card border border-border rounded-xl px-5 py-4 flex items-center gap-3">
               <span className="text-2xl">👑</span>
               <div>
@@ -471,7 +947,6 @@ export default function Dashboard() {
               </div>
             </div>
 
-            {/* Action Buttons */}
             <div className="flex gap-4 pt-2">
               <button
                 onClick={() => void handleApprove()}
@@ -521,7 +996,7 @@ export default function Dashboard() {
 
             {result.theme.failed.length > 0 && (
               <div className="bg-amber-900/20 border border-amber-700/40 rounded-xl p-4">
-                <p className="text-xs font-semibold text-amber-300 mb-2">Some files failed (CLI may need re-auth):</p>
+                <p className="text-xs font-semibold text-amber-300 mb-2">Some files failed:</p>
                 {result.theme.failed.map((f) => <p key={f} className="text-xs text-muted-foreground font-mono">{f}</p>)}
               </div>
             )}
@@ -543,6 +1018,18 @@ export default function Dashboard() {
                 </a>
               </div>
             </div>
+
+            {/* ── AI COMPARISON ENGINE ─────────────────────────────────────── */}
+            {staged && (
+              <ComparePanel
+                originalUrl={originalHomeUrl || staged.homeUrl}
+                cloneUrl={`https://${TARGET_STORE}`}
+                themeFiles={staged._fullThemeFiles}
+                storeUrl={TARGET_STORE}
+                themeId={THEME_ID}
+                push={push}
+              />
+            )}
 
             <button
               onClick={() => { setPhase("idle"); setStaged(null); setResult(null); }}
