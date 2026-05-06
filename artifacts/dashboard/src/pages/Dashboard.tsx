@@ -418,7 +418,7 @@ function ComparePanel({
           themeFiles: currentThemeFiles,
           storeUrl,
           themeId,
-          reCompare: true,
+          reCompare: false,
         }),
       });
       const data = (await res.json()) as {
@@ -431,20 +431,11 @@ function ComparePanel({
 
       // Merge patched files into current state
       if (data.fixedFiles && data.fixedFiles.length > 0) {
-        pushToast(`✅ Fixed ${data.fixedFiles.length} files: ${data.fixedFiles.slice(0, 3).join(", ")}`, "success");
-      }
-
-      if (data.newReport) {
-        setReport(data.newReport);
-        setComparePhase("fix-done");
-        const improvement = data.newReport.overallScore - report.overallScore;
-        pushToast(
-          `🚀 Re-comparison: ${data.newReport.overallScore}/100 (+${improvement} points) — Grade ${data.newReport.grade}`,
-          "success",
-        );
+        pushToast(`✅ Fixed ${data.fixedFiles.length} files pushed live — click Re-Scan to see new score`, "success");
       } else {
-        setComparePhase("done");
+        pushToast("⚠️ No files needed fixing", "info");
       }
+      setComparePhase("done");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       pushToast(`Auto-fix failed: ${msg.slice(0, 80)}`, "error");

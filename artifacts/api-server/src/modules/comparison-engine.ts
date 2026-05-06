@@ -108,20 +108,14 @@ export async function compareWebsites(
 
   const ai = getGemini();
 
-  const prompt = `You are an expert Shopify UI analyst. Compare IMAGE 1 (ORIGINAL website) vs IMAGE 2 (CLONED Shopify store) in detail.
+  const prompt = `Compare IMAGE 1 (ORIGINAL site) vs IMAGE 2 (CLONE). Score each of the 13 categories 0-100.
 
-Score each category 0-100: 95+=perfect, 85-94=good, 70-84=partial, 50-69=weak, 0-49=poor.
+RULES: Keep ALL text values under 12 words. No double quotes inside strings. Valid JSON only.
 
-CRITICAL JSON RULES - strictly follow:
-- Use ONLY double quotes for keys and string values
-- NEVER use double quotes INSIDE string values - use single quotes or rephrase
-- No trailing commas
-- No comments
+Return exactly this structure with your real scores and short descriptions:
+{"overallScore":72,"categories":{"announcementBar":{"score":100,"matched":"Same dark bar, identical promo text","gaps":"None","fix":"None"},"header":{"score":70,"matched":"White header, same nav links","gaps":"Logo is image in original, text in clone","fix":"Replace text logo with image logo"},"hero":{"score":55,"matched":"Same dark blue background, similar headline","gaps":"Product image missing, CTA color differs","fix":"Add product image, fix CTA color"},"socialProof":{"score":50,"matched":"Both show student count stats","gaps":"Original is horizontal row, clone is vertical","fix":"Set flex-direction row on proof container"},"features":{"score":60,"matched":"Both have feature grid","gaps":"Original has colored icons, clone has none","fix":"Add colored icon badges to each feature"},"products":{"score":50,"matched":"Both show product cards","gaps":"Original shows 3 columns, clone shows 1","fix":"Set grid-template-columns repeat 3 1fr"},"testimonials":{"score":60,"matched":"Both have star review cards","gaps":"Original has reviewer photos, clone uses initials","fix":"Add reviewer avatar images"},"faq":{"score":70,"matched":"Both have accordion FAQ","gaps":"Icon style differs","fix":"Match expand icon style to original"},"cta":{"score":65,"matched":"Both have CTA button","gaps":"Original CTA is red, clone is different","fix":"Set CTA background to match original color"},"footer":{"score":70,"matched":"Both dark footer with links","gaps":"Original has 3 columns, clone has 2","fix":"Add third footer column"},"colors":{"score":75,"matched":"Both use dark navy primary","gaps":"Button accent color differs","fix":"Match button color hex to original"},"typography":{"score":70,"matched":"Both use sans-serif fonts","gaps":"Heading font-weight too light","fix":"Set h1 font-weight 900"},"layout":{"score":65,"matched":"Same general page structure","gaps":"Spacing too loose, less visual hierarchy","fix":"Tighten section padding, increase contrast"}},"criticalMissing":["product image missing in hero","social proof bar not horizontal","CTA color wrong"],"topPriorities":["Fix hero product image","Fix social proof bar layout","Match CTA color to original"]}
 
-Respond with ONLY this JSON structure:
-{"overallScore":85,"categories":{"announcementBar":{"score":90,"matched":"Both have dark announcement bar with promo text","gaps":"Clone text says Get 80% OFF but original says FESTIVAL SALE DAY","fix":"Update announcement text to match exactly"},"header":{"score":75,"matched":"Both have white header with logo left, nav center","gaps":"Original logo is image-based, clone uses text only","fix":"Add logo image to header using Shopify settings.logo"},"hero":{"score":70,"matched":"Both have dark blue hero background with large headline","gaps":"Original headline is Your Entire MBBS SYLLABUS Simplified by Doctors, clone shows different text. Product image not showing","fix":"Set hero h1 to match original title. Ensure product image src is valid"},"socialProof":{"score":60,"matched":"Both show student counts","gaps":"Original shows horizontal bar, clone stacks items vertically","fix":"Add display:flex and flex-direction:row to .clone-proof-inner"},"features":{"score":65,"matched":"Both have feature grid sections","gaps":"Original uses icons with colored backgrounds, clone uses plain text","fix":"Add colored icon badges matching original style"},"products":{"score":55,"matched":"Both show product cards","gaps":"Original shows 3 products in row, clone shows 1 column","fix":"Set grid-template-columns:repeat(3,1fr) on products grid"},"testimonials":{"score":60,"matched":"Both have review cards with stars","gaps":"Original shows reviewer photos, clone uses initials only","fix":"Add reviewer avatar images or styled photo placeholders"},"faq":{"score":70,"matched":"Both have accordion FAQ","gaps":"Original accordion has different expand icon style","fix":"Match chevron icon style and animation to original"},"cta":{"score":65,"matched":"Both have CTA button","gaps":"Original CTA background is red, clone uses different color","fix":"Set CTA background-color to #dd1d1d matching original"},"footer":{"score":70,"matched":"Both have dark footer with links","gaps":"Original footer has 3 columns, clone has 2","fix":"Add third footer column matching original links"},"colors":{"score":75,"matched":"Both use dark navy primary color","gaps":"Accent/button color differs from original","fix":"Set accent color variable to match original hex"},"typography":{"score":70,"matched":"Both use sans-serif fonts","gaps":"Original uses different font-weight for headings","fix":"Set h1 font-weight to 900 to match original bold style"},"layout":{"score":68,"matched":"Both have same general page structure","gaps":"Original has tighter spacing and more visual hierarchy","fix":"Reduce section padding and increase contrast between sections"}},"criticalMissing":["product image in hero not loading","social proof bar layout broken","original headline text not matching"],"topPriorities":["Fix hero h1 text to match original exactly","Fix social proof bar to horizontal layout","Match accent/button color to original"]}
-
-Now analyze the actual screenshots and return your real comparison in that EXACT JSON format. Replace all the example values with your real analysis. Remember: no double quotes inside string values.`;
+Analyze the actual screenshots now. Use ONLY the 13 category keys above. Keep values under 12 words each.`;
 
   const resp = await ai.models.generateContent({
     model: "gemini-2.5-flash",
@@ -337,11 +331,13 @@ export async function autoFixFromReport(
 
   const patchedFiles: Record<string, string> = {};
 
-  for (const [file, { cats, gaps, fixes }] of fileFixMap) {
-    const currentContent = currentThemeFiles[file] ?? "";
-    if (!currentContent) continue;
+  // Fix all files in parallel — each gets its own Gemini call simultaneously
+  await Promise.all(
+    Array.from(fileFixMap.entries()).map(async ([file, { cats, gaps, fixes }]) => {
+      const currentContent = currentThemeFiles[file] ?? "";
+      if (!currentContent) return;
 
-    const fixPrompt = `You are an expert Shopify Liquid developer doing pixel-perfect UI matching.
+      const fixPrompt = `You are an expert Shopify Liquid developer doing pixel-perfect UI matching.
 
 TASK: Fix the Shopify theme file "${file}" so it better matches the original competitor site.
 
@@ -366,30 +362,31 @@ STRICT RULES:
 
 Return ONLY the raw file content, no markdown fences:`;
 
-    const fixResp = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: [
-        {
-          role: "user",
-          parts: [
-            { inlineData: { mimeType: "image/jpeg", data: report.screenshotOriginal } },
-            { text: fixPrompt },
-          ],
-        },
-      ],
-      config: { maxOutputTokens: 8192 },
-    });
+      const fixResp = await ai.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { inlineData: { mimeType: "image/jpeg", data: report.screenshotOriginal } },
+              { text: fixPrompt },
+            ],
+          },
+        ],
+        config: { maxOutputTokens: 8192 },
+      });
 
-    const fixedContent = (fixResp.text ?? "")
-      .trim()
-      .replace(/^```(?:html|liquid|css|json)?\s*/i, "")
-      .replace(/\s*```$/i, "")
-      .trim();
+      const fixedContent = (fixResp.text ?? "")
+        .trim()
+        .replace(/^```(?:html|liquid|css|json)?\s*/i, "")
+        .replace(/\s*```$/i, "")
+        .trim();
 
-    if (fixedContent.length > 200) {
-      patchedFiles[file] = fixedContent;
-    }
-  }
+      if (fixedContent.length > 200) {
+        patchedFiles[file] = fixedContent;
+      }
+    }),
+  );
 
   if (Object.keys(patchedFiles).length > 0) {
     await pushThemeFiles(storeUrl, themeId, patchedFiles);
